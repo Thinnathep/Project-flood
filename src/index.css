@@ -1,0 +1,106 @@
+@import "tailwindcss";
+@import "leaflet/dist/leaflet.css";
+
+/* =========================================================
+   Three-Layer Minimalist Editorial Design Tokens
+   Primitive -> Semantic -> Component
+   ========================================================= */
+:root {
+  /* Layer 1: Primitive Tokens */
+  --pf-bone-50: #FBFBFA;
+  --pf-bone-100: #F7F6F3;
+  --pf-bone-200: #ECEBE6;
+  --pf-white: #FFFFFF;
+  --pf-ink-900: #1A1A1A;
+  --pf-ink-700: #2F3437;
+  --pf-ink-500: #6B6B68;
+  --pf-border-light: #EAEAEA;
+
+  --pf-red-bg: #FDEBEC;
+  --pf-red-fg: #9F2F2D;
+  --pf-red-solid: #B4232A;
+  --pf-blue-bg: #E1F3FE;
+  --pf-blue-fg: #1F6C9F;
+  --pf-green-bg: #EDF3EC;
+  --pf-green-fg: #346538;
+  --pf-amber-bg: #FBF3DB;
+  --pf-amber-fg: #956400;
+
+  /* Layer 2: Semantic Tokens */
+  --surface-canvas: var(--pf-bone-100);
+  --surface-card: var(--pf-white);
+  --surface-subtle: var(--pf-bone-50);
+  --ink-primary: var(--pf-ink-900);
+  --ink-body: var(--pf-ink-700);
+  --ink-muted: var(--pf-ink-500);
+  --border-hairline: var(--pf-border-light);
+
+  /* Layer 3: Component Tokens */
+  --font-sans: 'IBM Plex Sans Thai', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+  --card-radius: 10px;
+  --btn-radius: 6px;
+}
+
+@layer base {
+  html {
+    font-size: 16px;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--surface-canvas);
+    color: var(--ink-body);
+    line-height: 1.6;
+  }
+
+  code, pre, kbd, .font-mono {
+    font-family: var(--font-mono);
+  }
+
+  h1, h2, h3, h4 {
+    color: var(--ink-primary);
+    letter-spacing: -0.015em;
+  }
+}
+
+.pf-card {
+  background-color: var(--surface-card);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--card-radius);
+}
+
+.pf-btn-primary {
+  background-color: var(--ink-primary);
+  color: var(--pf-white);
+  border-radius: var(--btn-radius);
+  transition: background-color 150ms ease, transform 120ms ease;
+}
+
+.pf-btn-primary:hover {
+  background-color: #333333;
+}
+
+.pf-btn-primary:active {
+  transform: scale(0.98);
+}
+
+.leaflet-container {
+  font-family: var(--font-sans);
+  z-index: 1;
+}
+
+/* Safe area bottom padding for iOS/Android gesture bars */
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

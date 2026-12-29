@@ -1,0 +1,18 @@
+{
+  "name": "Project Flood เชียงราย",
+  "short_name": "Flood CR",
+  "description": "ศูนย์ข้อมูลน้ำท่วม แจ้งเหตุฉุกเฉิน SOS และระดับน้ำจริง จ.เชียงราย รองรับโหมดออฟไลน์",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F7F6F3",
+  "theme_color": "#1A1A1A",
+  "lang": "th",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
