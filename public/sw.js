@@ -1,4 +1,4 @@
-const CACHE_NAME = 'project-flood-shell-v2-2';
+const CACHE_NAME = 'project-flood-shell-v2-3';
 const SHELL_URLS = ['/', '/manifest.webmanifest', '/icon.svg'];
 
 self.addEventListener('install', (event) => {

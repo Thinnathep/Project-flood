@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from './lib/api';
+import { fetchThaiWaterDirectFallback } from './lib/thaiwaterClient';
 import type {
   DonationRequest,
   ForumPost,
@@ -133,16 +134,38 @@ export function App() {
   }, []);
 
   const refreshWater = useCallback(async () => {
+    let stations: LiveWaterStation[] = [];
+    let rain: LiveRainSummary | null = null;
+    let source = '';
     try {
       const res = await api.getWaterLevels();
-      setWaterStations(res.stations || []);
-      setRainSummary(res.rain || null);
+      stations = res.stations || [];
+      rain = res.rain || null;
+      source = res.source || '';
+      setWaterStations(stations);
+      setRainSummary(rain);
       setWeatherFlood(res.weather || null);
       setWaterReports(res.reports || []);
-      setWaterSource(res.source || '');
+      setWaterSource(source);
       setWaterFetchedAt(res.fetchedAt || '');
     } catch {
       // keep existing state when offline or proxy temporarily fails
+    }
+
+    // Automatic browser CORS fallback if Cloudflare edge IP is blocked by ThaiWater WAF
+    if (stations.length === 0 || !rain) {
+      const direct = await fetchThaiWaterDirectFallback({
+        needStations: stations.length === 0,
+        needRain: !rain,
+      });
+      if (direct.stations && direct.stations.length > 0) {
+        setWaterStations(direct.stations);
+        setWaterSource('ThaiWater Public API (เชื่อมต่อตรงจาก สสน./HII)');
+        setWaterFetchedAt(new Date().toISOString());
+      }
+      if (direct.rain) {
+        setRainSummary(direct.rain);
+      }
     }
   }, []);
 

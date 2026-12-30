@@ -2,13 +2,22 @@ import { getSql, json, errorJson, type Env } from '../_lib/db';
 import { getSessionUser } from '../_lib/auth';
 
 const THAIWATER_WL_URL =
-  'https://api-v3.thaiwater.net/api/v1/thaiwater30/public/waterlevel_load';
+  'https://api-v3.thaiwater.net/api/v1/thaiwater30/public/waterlevel_load?province_code=57';
 const THAIWATER_RAIN_URL =
-  'https://api-v3.thaiwater.net/api/v1/thaiwater30/public/rain_24h';
+  'https://api-v3.thaiwater.net/api/v1/thaiwater30/public/rain_24h?province_code=57';
 const OPEN_METEO_WEATHER_URL =
   'https://api.open-meteo.com/v1/forecast?latitude=19.9105&longitude=99.8406&current=temperature_2m,relative_humidity_2m,precipitation,rain,weather_code,wind_speed_10m&daily=precipitation_sum,precipitation_probability_max&timezone=Asia%2FBangkok&forecast_days=3';
 const OPEN_METEO_FLOOD_URL =
   'https://flood-api.open-meteo.com/v1/flood?latitude=19.9105&longitude=99.8406&daily=river_discharge,river_discharge_mean,river_discharge_max&forecast_days=3';
+
+const THAIWATER_HEADERS = {
+  'User-Agent':
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  Accept: 'application/json',
+  'Accept-Language': 'th-TH,th;q=0.9,en;q=0.8',
+};
+
+const EDGE_CACHE_TTL_SECONDS = 300;
 
 interface ThaiWaterRawItem {
   id: number;
@@ -71,18 +80,51 @@ function mapRainLevel(mm24h: number): 'none' | 'light' | 'moderate' | 'heavy' | 
   return 'none';
 }
 
+async function readEdgeCache<T>(cacheKeyUrl: string): Promise<T | null> {
+  try {
+    const cache = (caches as unknown as { default?: Cache }).default;
+    if (!cache) return null;
+    const hit = await cache.match(new Request(cacheKeyUrl));
+    if (!hit) return null;
+    return (await hit.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+async function writeEdgeCache(cacheKeyUrl: string, data: unknown, ttlSeconds = EDGE_CACHE_TTL_SECONDS) {
+  try {
+    const cache = (caches as unknown as { default?: Cache }).default;
+    if (!cache) return;
+    await cache.put(
+      new Request(cacheKeyUrl),
+      new Response(JSON.stringify(data), {
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': `public, max-age=${ttlSeconds}`,
+        },
+      })
+    );
+  } catch {
+    // ignore cache write failures in local dev
+  }
+}
+
 async function fetchChiangRaiStations() {
+  const cacheKey = 'https://cache.project-flood.internal/thaiwater/wl-57-v1';
+  const cached = await readEdgeCache<{ stations: unknown[]; source: string }>(cacheKey);
+  if (cached && cached.stations.length > 0) {
+    return cached;
+  }
+
   try {
     const res = await fetch(THAIWATER_WL_URL, {
-      headers: {
-        'User-Agent': 'ProjectFloodChiangRai/2.2',
-        Accept: 'application/json',
-      },
-      cf: { cacheTtl: 300, cacheEverything: true },
-    } as RequestInit);
+      headers: THAIWATER_HEADERS,
+      signal: AbortSignal.timeout(9000),
+    });
 
     if (!res.ok) {
-      return { stations: [], source: 'ThaiWater (ไม่ตอบสนองชั่วคราว)' };
+      return { stations: [], source: `ThaiWater (HTTP ${res.status})` };
     }
 
     const raw = (await res.json()) as {
@@ -145,21 +187,28 @@ async function fetchChiangRaiStations() {
         return (b.storage_percent ?? -1) - (a.storage_percent ?? -1);
       });
 
-    return { stations, source: 'ThaiWater Public API (สสน./HII)' };
+    const result = { stations, source: 'ThaiWater Public API (สสน./HII)' };
+    if (stations.length > 0) {
+      await writeEdgeCache(cacheKey, result);
+    }
+    return result;
   } catch {
     return { stations: [], source: 'Fallback (Neon DB)' };
   }
 }
 
 async function fetchChiangRaiRainfall() {
+  const cacheKey = 'https://cache.project-flood.internal/thaiwater/rain-57-v1';
+  const cached = await readEdgeCache<Record<string, unknown>>(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
   try {
     const res = await fetch(THAIWATER_RAIN_URL, {
-      headers: {
-        'User-Agent': 'ProjectFloodChiangRai/2.2',
-        Accept: 'application/json',
-      },
-      cf: { cacheTtl: 300, cacheEverything: true },
-    } as RequestInit);
+      headers: THAIWATER_HEADERS,
+      signal: AbortSignal.timeout(9000),
+    });
 
     if (!res.ok) return null;
 
@@ -202,7 +251,7 @@ async function fetchChiangRaiRainfall() {
     const heavyRainStations = parsed.filter((s) => s.rain_24h >= 35.1).length;
     const maxStation = parsed[0] || null;
 
-    return {
+    const summary = {
       source: 'ThaiWater 24h Rain API (สสน./ทน./ชป.)',
       total_stations: parsed.length,
       raining_stations: rainingStations,
@@ -211,16 +260,26 @@ async function fetchChiangRaiRainfall() {
       max_station_name: maxStation ? `${maxStation.station_name} (อ.${maxStation.district})` : null,
       top_stations: parsed.slice(0, 18),
     };
+    if (parsed.length > 0) {
+      await writeEdgeCache(cacheKey, summary);
+    }
+    return summary;
   } catch {
     return null;
   }
 }
 
 async function fetchChiangRaiWeatherAndFlood() {
+  const cacheKey = 'https://cache.project-flood.internal/openmeteo/cr-v1';
+  const cached = await readEdgeCache<Record<string, unknown>>(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
   try {
     const [wRes, fRes] = await Promise.all([
-      fetch(OPEN_METEO_WEATHER_URL, { cf: { cacheTtl: 600, cacheEverything: true } } as RequestInit),
-      fetch(OPEN_METEO_FLOOD_URL, { cf: { cacheTtl: 900, cacheEverything: true } } as RequestInit),
+      fetch(OPEN_METEO_WEATHER_URL, { signal: AbortSignal.timeout(8000) }),
+      fetch(OPEN_METEO_FLOOD_URL, { signal: AbortSignal.timeout(8000) }),
     ]);
 
     const wJson = wRes.ok
@@ -267,7 +326,7 @@ async function fetchChiangRaiWeatherAndFlood() {
       discharge_mean_m3s: fJson?.daily?.river_discharge_mean?.[idx] ?? null,
     }));
 
-    return {
+    const result = {
       source: 'Open-Meteo + Copernicus GloFAS (อ.เมืองเชียงราย)',
       temperature_c: wJson?.current?.temperature_2m ?? null,
       humidity_pct: wJson?.current?.relative_humidity_2m ?? null,
@@ -278,6 +337,8 @@ async function fetchChiangRaiWeatherAndFlood() {
       daily_forecast: dailyForecast,
       river_discharge: riverForecast,
     };
+    await writeEdgeCache(cacheKey, result, 600);
+    return result;
   } catch {
     return null;
   }
