@@ -336,6 +336,7 @@ export function App() {
           setUser(u);
           refreshData();
         }}
+        onEnterAdmin={navigateToAdmin}
       />
     </div>
   );

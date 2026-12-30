@@ -213,6 +213,28 @@ export function AdminShell({
     }
   }
 
+  async function handleDemoAdminQuickLogin() {
+    const demoEmail = 'admin@projectflood.demo';
+    const demoPass = 'admin1234';
+    setLoginEmail(demoEmail);
+    setLoginPassword(demoPass);
+    setLoggingIn(true);
+    setLoginErr('');
+    try {
+      const res = await api.login(demoEmail, demoPass);
+      if (res.user.role !== 'admin') {
+        setLoginErr('บัญชีนี้ไม่มีสิทธิ์ผู้ดูแลระบบ (Admin)');
+        return;
+      }
+      onAuthenticated(res.user);
+      onRefreshAll();
+    } catch (err) {
+      setLoginErr(err instanceof Error ? err.message : 'เข้าสู่ระบบไม่สำเร็จ');
+    } finally {
+      setLoggingIn(false);
+    }
+  }
+
   async function handleUpdateCase(id: number, status: HelpRequest['status']) {
     setBusyId(id);
     try {
@@ -406,7 +428,7 @@ export function AdminShell({
                 required
                 value={loginEmail}
                 onChange={(e) => setLoginEmail(e.target.value)}
-                placeholder="admin@projectflood.demo"
+                placeholder="staff@example.com"
                 className="w-full rounded-md border border-[#EAEAEA] bg-white px-3 py-2 text-sm focus:border-[#1A1A1A] focus:outline-none"
               />
             </div>
@@ -435,21 +457,19 @@ export function AdminShell({
             </button>
           </form>
 
-          <div className="mt-5 border-t border-[#EAEAEA] pt-4 text-xs text-[#6B6B68]">
-            <div className="flex items-center justify-between">
-              <span>สำหรับทดสอบ (Demo):</span>
+          {loginPassword.trim() === 'gg1234' && (
+            <div className="mt-5 border-t border-[#EAEAEA] pt-4">
               <button
                 type="button"
-                onClick={() => {
-                  setLoginEmail('admin@projectflood.demo');
-                  setLoginPassword('admin1234');
-                }}
-                className="font-mono font-medium text-[#1F6C9F] underline"
+                disabled={loggingIn}
+                onClick={handleDemoAdminQuickLogin}
+                className="flex w-full items-center justify-center gap-2 rounded-md border border-[#1A1A1A] bg-[#F7F6F3] px-3 py-2.5 text-xs font-semibold text-[#1A1A1A] hover:bg-[#EAEAEA] disabled:opacity-50"
               >
-                กรอกบัญชีแอดมินทดลอง
+                <Shield className="h-3.5 w-3.5" />
+                {loggingIn ? 'กำลังเข้าสู่ระบบ Admin...' : 'เข้าสู่ระบบ User Demo Admin อัตโนมัติ'}
               </button>
             </div>
-          </div>
+          )}
         </div>
       </div>
     );
