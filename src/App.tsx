@@ -226,72 +226,74 @@ export function App() {
           </div>
         )}
 
-        {activeTab === 'home' && (
-          <HomePage
-            summary={summary}
-            safeZones={safeZones}
-            helpRequests={helpRequests}
-            waterStations={waterStations}
-            rainSummary={rainSummary}
-            weatherFlood={weatherFlood}
-            latestPosts={latestPosts}
-            settings={settings}
-            onNavigate={navigateToTab}
-          />
-        )}
+        <div key={activeTab} className="pf-animate-page">
+          {activeTab === 'home' && (
+            <HomePage
+              summary={summary}
+              safeZones={safeZones}
+              helpRequests={helpRequests}
+              waterStations={waterStations}
+              rainSummary={rainSummary}
+              weatherFlood={weatherFlood}
+              latestPosts={latestPosts}
+              settings={settings}
+              onNavigate={navigateToTab}
+            />
+          )}
 
-        {activeTab === 'safe-zones' && <SafeZonesPage safeZones={safeZones} />}
+          {activeTab === 'safe-zones' && <SafeZonesPage safeZones={safeZones} />}
 
-        {activeTab === 'help' && (
-          <HelpRequestPage user={user} onCreated={refreshData} />
-        )}
+          {activeTab === 'help' && (
+            <HelpRequestPage user={user} onCreated={refreshData} />
+          )}
 
-        {activeTab === 'water' && (
-          <WaterLevelsPage
-            stations={waterStations}
-            rain={rainSummary}
-            weather={weatherFlood}
-            reports={waterReports}
-            source={waterSource}
-            fetchedAt={waterFetchedAt}
-            user={user}
-            onRefresh={async () => {
-              await Promise.all([refreshWater(), refreshData()]);
-            }}
-          />
-        )}
+          {activeTab === 'water' && (
+            <WaterLevelsPage
+              stations={waterStations}
+              rain={rainSummary}
+              weather={weatherFlood}
+              reports={waterReports}
+              source={waterSource}
+              fetchedAt={waterFetchedAt}
+              user={user}
+              onRefresh={async () => {
+                await Promise.all([refreshWater(), refreshData()]);
+              }}
+            />
+          )}
 
-        {activeTab === 'donations' && (
-          <DonationsPage
-            donationRequests={donationRequests}
-            inventoryItems={inventoryItems}
-            user={user}
-            onDonated={refreshData}
-          />
-        )}
+          {activeTab === 'donations' && (
+            <DonationsPage
+              donationRequests={donationRequests}
+              inventoryItems={inventoryItems}
+              user={user}
+              onDonated={refreshData}
+            />
+          )}
 
-        {activeTab === 'volunteers' && (
-          <VolunteersPage
-            summary={volunteerSummary}
-            user={user}
-            onRegistered={refreshData}
-          />
-        )}
+          {activeTab === 'volunteers' && (
+            <VolunteersPage
+              summary={volunteerSummary}
+              user={user}
+              onRegistered={refreshData}
+            />
+          )}
 
-        {activeTab === 'forum' && (
-          <ForumNewsPage
-            user={user}
-            settings={settings}
-            onOpenAuth={() => setAuthOpen(true)}
-          />
-        )}
+          {activeTab === 'forum' && (
+            <ForumNewsPage
+              user={user}
+              settings={settings}
+              onOpenAuth={() => setAuthOpen(true)}
+            />
+          )}
 
-        {activeTab === 'account' && user && (
-          <AccountPage
-            user={user}
-            onGoAdmin={user.role === 'admin' ? navigateToAdmin : undefined}
-          />
-        )}
+          {activeTab === 'account' && user && (
+            <AccountPage
+              user={user}
+              onGoAdmin={user.role === 'admin' ? navigateToAdmin : undefined}
+            />
+          )}
+        </div>
       </main>
 
       <footer className="mt-12 border-t border-[#EAEAEA] bg-white py-6 text-xs text-[#6B6B68]">

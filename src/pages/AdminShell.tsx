@@ -123,6 +123,8 @@ export function AdminShell({
   // Safe zone images manager
   const [managingZone, setManagingZone] = useState<SafeZone | null>(null);
   const [zoneImages, setZoneImages] = useState<SafeZoneImage[]>([]);
+  const [loadingZoneImages, setLoadingZoneImages] = useState(false);
+  const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
   const [newZoneImage, setNewZoneImage] = useState('');
   const [newZoneCaption, setNewZoneCaption] = useState('');
 
@@ -253,8 +255,14 @@ export function AdminShell({
 
   async function openZoneImages(z: SafeZone) {
     setManagingZone(z);
-    const res = await api.getSafeZoneImages(z.id);
-    setZoneImages(res.images);
+    setZoneImages([]);
+    setLoadingZoneImages(true);
+    try {
+      const res = await api.getSafeZoneImages(z.id);
+      setZoneImages(res.images);
+    } finally {
+      setLoadingZoneImages(false);
+    }
   }
 
   async function handleAddZoneImage(e: React.FormEvent) {
@@ -394,7 +402,7 @@ export function AdminShell({
   if (!isAdmin) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#F7F6F3] p-4">
-        <div className="pf-card w-full max-w-md p-6 sm:p-8">
+        <div className="pf-card pf-animate-popup w-full max-w-md p-6 sm:p-8">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
               <span className="flex h-9 w-9 items-center justify-center rounded-md bg-[#1A1A1A] text-white">
@@ -587,13 +595,13 @@ export function AdminShell({
       </div>
 
       {drawerOpen && (
-        <div className="fixed inset-0 z-50 flex bg-black/40 lg:hidden">
-          <div className="relative w-72 max-w-[85vw] bg-white">
+        <div className="pf-animate-backdrop fixed inset-0 z-50 flex bg-black/40 lg:hidden">
+          <div className="pf-animate-drawer relative w-72 max-w-[85vw] bg-white">
             <button
               type="button"
               onClick={() => setDrawerOpen(false)}
               aria-label="ปิดเมนู"
-              className="absolute right-3 top-3.5 flex h-8 w-8 items-center justify-center rounded-md text-[#6B6B68] hover:bg-[#F7F6F3]"
+              className="absolute right-3 top-3.5 flex h-9 w-9 items-center justify-center rounded-md text-[#6B6B68] hover:bg-[#F7F6F3]"
             >
               <X className="h-4 w-4" />
             </button>
@@ -605,7 +613,7 @@ export function AdminShell({
 
       {/* Main Content */}
       <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
-        <div className="mx-auto max-w-5xl space-y-5">
+        <div key={section} className="pf-animate-page mx-auto max-w-5xl space-y-5">
           {/* 1. SOS MANAGEMENT WITH TELEMETRY */}
           {section === 'sos' && (
             <section className="space-y-3">
@@ -750,96 +758,194 @@ export function AdminShell({
           {/* 2. SAFE ZONES & IMAGES */}
           {section === 'zones' && (
             <section className="space-y-4">
-              <h1 className="text-lg font-bold">จัดการจุดปลอดภัยและภาพสถานที่</h1>
+              <div>
+                <h1 className="text-lg font-bold">จัดการจุดปลอดภัยและภาพสถานที่</h1>
+                <p className="mt-0.5 text-xs text-[#6B6B68]">
+                  แตะปุ่ม "จัดการรูป" เพื่อดู เพิ่ม หรือลบรูปภาพ และแตะสถานะเพื่อสลับเปิดรับ/เต็ม/ปิด
+                </p>
+              </div>
 
-              {managingZone && (
-                <div className="pf-card space-y-4 p-5">
-                  <div className="flex items-center justify-between border-b border-[#EAEAEA] pb-3">
-                    <h2 className="text-sm font-bold">รูปภาพของ {managingZone.name}</h2>
-                    <button
-                      type="button"
-                      onClick={() => setManagingZone(null)}
-                      className="text-xs text-[#6B6B68] underline"
+              {safeZones.length === 0 ? (
+                <div className="pf-card p-8 text-center text-sm text-[#6B6B68]">
+                  ยังไม่มีข้อมูลจุดปลอดภัยในระบบ
+                </div>
+              ) : (
+                <div className="grid gap-3 md:grid-cols-2">
+                  {safeZones.map((z) => (
+                    <div
+                      key={z.id}
+                      className="pf-card-interactive flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between"
                     >
-                      ปิด
-                    </button>
-                  </div>
-
-                  {zoneImages.length > 0 && (
-                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                      {zoneImages.map((img) => (
-                        <div key={img.id} className="relative overflow-hidden rounded-lg border border-[#EAEAEA]">
-                          <img src={img.image_url} alt={img.caption || ''} className="h-28 w-full object-cover" />
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteZoneImage(img.id)}
-                            className="absolute right-1.5 top-1.5 rounded bg-black/70 p-1 text-white"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-sm font-bold leading-snug text-[#1A1A1A]">
+                            {z.name}
+                          </span>
+                          <DemoBadge show={z.is_demo} />
                         </div>
-                      ))}
+                        <div className="mt-1 text-xs text-[#6B6B68]">
+                          อ.{z.district} • พักอยู่ {z.occupied}/{z.capacity} คน • รูป{' '}
+                          <span className="font-mono font-medium text-[#1A1A1A]">
+                            {z.image_count ?? 0}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="flex w-full items-center gap-2 sm:w-auto sm:shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => openZoneImages(z)}
+                          className="pf-btn-secondary inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium sm:min-h-[36px] sm:flex-none"
+                        >
+                          <Images className="h-3.5 w-3.5" /> จัดการรูป
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleZoneStatus(z)}
+                          className={`min-h-[42px] flex-1 rounded-md px-3 py-2 text-xs font-semibold transition-transform active:scale-[0.98] sm:min-h-[36px] sm:flex-none ${
+                            z.status === 'active'
+                              ? 'bg-[#EDF3EC] text-[#346538]'
+                              : z.status === 'full'
+                              ? 'bg-[#FBF3DB] text-[#956400]'
+                              : 'bg-[#F3F2EE] text-[#6B6B68]'
+                          }`}
+                        >
+                          {z.status === 'active' ? 'เปิดรับ' : z.status === 'full' ? 'เต็ม' : 'ปิด'}
+                        </button>
+                      </div>
                     </div>
-                  )}
-
-                  <form onSubmit={handleAddZoneImage} className="space-y-3 border-t border-[#EAEAEA] pt-3">
-                    <ImagePicker value={newZoneImage} onChange={setNewZoneImage} label="เพิ่มรูปจุดปลอดภัย" />
-                    <div className="flex gap-2">
-                      <input
-                        value={newZoneCaption}
-                        onChange={(e) => setNewZoneCaption(e.target.value)}
-                        placeholder="คำอธิบายรูป (ถ้ามี)"
-                        className="flex-1 rounded-md border border-[#EAEAEA] px-3 py-2 text-xs"
-                      />
-                      <button
-                        type="submit"
-                        disabled={!newZoneImage}
-                        className="pf-btn-primary px-4 py-2 text-xs font-semibold disabled:opacity-50"
-                      >
-                        บันทึกรูป
-                      </button>
-                    </div>
-                  </form>
+                  ))}
                 </div>
               )}
 
-              <div className="grid gap-3 md:grid-cols-2">
-                {safeZones.map((z) => (
-                  <div key={z.id} className="pf-card flex items-center justify-between gap-3 p-4">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span className="truncate text-sm font-bold">{z.name}</span>
-                        <DemoBadge show={z.is_demo} />
+              {/* Mobile-Friendly Safe Zone Images Modal / Bottom Sheet */}
+              {managingZone && (
+                <div
+                  className="pf-animate-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
+                  onClick={() => setManagingZone(null)}
+                >
+                  <div
+                    className="pf-animate-sheet max-h-[88vh] w-full max-w-2xl overflow-y-auto rounded-t-2xl border border-[#EAEAEA] bg-white p-4 sm:rounded-xl sm:p-6"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-[#EAEAEA] bg-white pb-3">
+                      <div className="min-w-0">
+                        <h2 className="truncate text-sm font-bold text-[#1A1A1A] sm:text-base">
+                          รูปภาพของ {managingZone.name}
+                        </h2>
+                        <p className="text-[11px] text-[#6B6B68]">
+                          อ.{managingZone.district} • ทั้งหมด {zoneImages.length} รูป
+                        </p>
                       </div>
-                      <div className="text-xs text-[#6B6B68]">
-                        อ.{z.district} • พักอยู่ {z.occupied}/{z.capacity} คน • รูป {z.image_count ?? 0}
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setManagingZone(null)}
+                        aria-label="ปิดหน้าต่างจัดการรูป"
+                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#EAEAEA] text-[#6B6B68] hover:bg-[#F7F6F3]"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
                     </div>
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => openZoneImages(z)}
-                        className="inline-flex items-center gap-1 rounded-md border border-[#EAEAEA] bg-white px-2.5 py-1.5 text-xs font-medium"
+
+                    <div className="mt-4 space-y-4">
+                      {loadingZoneImages ? (
+                        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                          {[1, 2, 3].map((i) => (
+                            <div key={i} className="h-28 animate-pulse rounded-lg bg-[#F3F2EE]" />
+                          ))}
+                        </div>
+                      ) : zoneImages.length === 0 ? (
+                        <div className="rounded-lg border border-dashed border-[#EAEAEA] bg-[#FBFBFA] p-5 text-center text-xs text-[#6B6B68]">
+                          ยังไม่มีรูปภาพสำหรับจุดปลอดภัยนี้ เพิ่มรูปด้านล่างได้เลย
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                          {zoneImages.map((img) => (
+                            <div
+                              key={img.id}
+                              className="group relative overflow-hidden rounded-lg border border-[#EAEAEA] bg-[#FBFBFA]"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => setPreviewImageUrl(img.image_url)}
+                                className="block h-28 w-full overflow-hidden sm:h-32"
+                              >
+                                <img
+                                  src={img.image_url}
+                                  alt={img.caption || managingZone.name}
+                                  loading="lazy"
+                                  className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
+                                />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteZoneImage(img.id)}
+                                aria-label="ลบรูปภาพ"
+                                className="absolute right-1.5 top-1.5 flex h-8 w-8 items-center justify-center rounded-md bg-black/75 text-white hover:bg-[#B4232A]"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                              {img.caption && (
+                                <div className="truncate px-2 py-1.5 text-[11px] text-[#2F3437]">
+                                  {img.caption}
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      <form
+                        onSubmit={handleAddZoneImage}
+                        className="space-y-3 border-t border-[#EAEAEA] pt-4"
                       >
-                        <Images className="h-3.5 w-3.5" /> รูป
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleToggleZoneStatus(z)}
-                        className={`rounded-md px-2.5 py-1.5 text-xs font-semibold ${
-                          z.status === 'active'
-                            ? 'bg-[#EDF3EC] text-[#346538]'
-                            : z.status === 'full'
-                            ? 'bg-[#FBF3DB] text-[#956400]'
-                            : 'bg-[#F3F2EE] text-[#6B6B68]'
-                        }`}
-                      >
-                        {z.status === 'active' ? 'เปิดรับ' : z.status === 'full' ? 'เต็ม' : 'ปิด'}
-                      </button>
+                        <ImagePicker
+                          value={newZoneImage}
+                          onChange={setNewZoneImage}
+                          label="เพิ่มรูปจุดปลอดภัย"
+                        />
+                        <div className="flex flex-col gap-2 sm:flex-row">
+                          <input
+                            value={newZoneCaption}
+                            onChange={(e) => setNewZoneCaption(e.target.value)}
+                            placeholder="คำอธิบายรูป (ถ้ามี)"
+                            className="min-h-[42px] flex-1 rounded-md border border-[#EAEAEA] px-3 py-2 text-xs focus:border-[#1A1A1A] focus:outline-none"
+                          />
+                          <button
+                            type="submit"
+                            disabled={!newZoneImage}
+                            className="pf-btn-primary min-h-[42px] px-4 py-2 text-xs font-semibold disabled:opacity-50"
+                          >
+                            บันทึกรูป
+                          </button>
+                        </div>
+                      </form>
                     </div>
                   </div>
-                ))}
-              </div>
+                </div>
+              )}
+
+              {/* Quick Image Preview Lightbox */}
+              {previewImageUrl && (
+                <div
+                  className="pf-animate-backdrop fixed inset-0 z-[60] flex items-center justify-center bg-black/90 p-4"
+                  onClick={() => setPreviewImageUrl(null)}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setPreviewImageUrl(null)}
+                    aria-label="ปิดภาพขยาย"
+                    className="absolute right-4 top-4 flex h-10 w-10 items-center justify-center rounded-lg bg-white/15 text-white hover:bg-white/25"
+                  >
+                    <X className="h-5 w-5" />
+                  </button>
+                  <img
+                    src={previewImageUrl}
+                    alt="ตัวอย่างภาพจุดปลอดภัย"
+                    className="pf-animate-popup max-h-[85vh] max-w-full rounded-lg object-contain"
+                    onClick={(e) => e.stopPropagation()}
+                  />
+                </div>
+              )}
             </section>
           )}
 

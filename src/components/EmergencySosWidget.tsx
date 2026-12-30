@@ -271,7 +271,7 @@ export function EmergencySosWidget({ user, onSynced, onOpenSettings }: Emergency
       {/* Floating Compact 5-Tap SOS Trigger */}
       <div className="fixed right-3 bottom-[76px] z-30 flex flex-col items-end gap-2 lg:right-5 lg:bottom-5">
         {(tapCount > 0 || volumeCount > 0) && countdown === null && (
-          <div className="rounded-md border border-[#F6C8CB] bg-[#FDEBEC] px-2.5 py-1 text-[11px] font-semibold text-[#9F2F2D]">
+          <div className="pf-animate-page rounded-md border border-[#F6C8CB] bg-[#FDEBEC] px-2.5 py-1 text-[11px] font-semibold text-[#9F2F2D]">
             {volumeCount > 0
               ? `ปุ่มลดเสียง ${volumeCount}/${REQUIRED_TAPS} — กดซ้ำเพื่อส่ง SOS`
               : `แตะอีก ${REQUIRED_TAPS - tapCount} ครั้ง เพื่อส่ง SOS`}
@@ -302,8 +302,14 @@ export function EmergencySosWidget({ user, onSynced, onOpenSettings }: Emergency
 
       {/* Quick Info / Trigger Sheet */}
       {infoOpen && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-4">
-          <div className="w-full max-w-md rounded-t-2xl border border-[#EAEAEA] bg-white p-5 sm:rounded-xl">
+        <div
+          className="pf-animate-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-4"
+          onClick={() => setInfoOpen(false)}
+        >
+          <div
+            className="pf-animate-sheet w-full max-w-md rounded-t-2xl border border-[#EAEAEA] bg-white p-5 sm:rounded-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="flex items-center justify-between border-b border-[#EAEAEA] pb-3">
               <div className="flex items-center gap-2 text-sm font-bold text-[#1A1A1A]">
                 <AlertTriangle className="h-4 w-4 text-[#B4232A]" />
@@ -368,8 +374,8 @@ export function EmergencySosWidget({ user, onSynced, onOpenSettings }: Emergency
 
       {/* 3-Second Cancelable Countdown Modal */}
       {(countdown !== null || sending) && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div className="w-full max-w-sm rounded-xl border border-[#F6C8CB] bg-white p-6 text-center">
+        <div className="pf-animate-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="pf-animate-popup w-full max-w-sm rounded-xl border border-[#F6C8CB] bg-white p-6 text-center">
             <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-[#FDEBEC] font-mono text-2xl font-bold text-[#9F2F2D]">
               {sending ? '...' : countdown}
             </div>
@@ -403,8 +409,14 @@ export function EmergencySosWidget({ user, onSynced, onOpenSettings }: Emergency
 
       {/* Result & Offline SMS Fallback Modal */}
       {outcome && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4">
-          <div className="w-full max-w-md rounded-t-2xl border border-[#EAEAEA] bg-white p-5 sm:rounded-xl">
+        <div
+          className="pf-animate-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
+          onClick={() => setOutcome(null)}
+        >
+          <div
+            className="pf-animate-sheet w-full max-w-md rounded-t-2xl border border-[#EAEAEA] bg-white p-5 sm:rounded-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="flex items-start justify-between gap-2">
               <div>
                 <span

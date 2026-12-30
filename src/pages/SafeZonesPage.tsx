@@ -1,5 +1,14 @@
-import { useMemo, useState } from 'react';
-import { MapPin, Phone, ExternalLink, Images, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  MapPin,
+  Phone,
+  ExternalLink,
+  Images,
+  X,
+  ChevronLeft,
+  ChevronRight,
+  ZoomIn,
+} from 'lucide-react';
 import type { SafeZone, SafeZoneImage } from '../types';
 import { CHIANG_RAI_DISTRICTS, SAFE_ZONE_TYPE_LABELS } from '../types';
 import { ChiangRaiMap } from '../components/ChiangRaiMap';
@@ -16,6 +25,7 @@ export function SafeZonesPage({ safeZones }: SafeZonesPageProps) {
   const [galleryZone, setGalleryZone] = useState<SafeZone | null>(null);
   const [galleryImages, setGalleryImages] = useState<SafeZoneImage[]>([]);
   const [loadingGallery, setLoadingGallery] = useState(false);
+  const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
 
   const filtered = useMemo(
     () =>
@@ -28,6 +38,7 @@ export function SafeZonesPage({ safeZones }: SafeZonesPageProps) {
   async function openGallery(zone: SafeZone) {
     setGalleryZone(zone);
     setGalleryImages([]);
+    setLightboxIdx(null);
     setLoadingGallery(true);
     try {
       const res = await api.getSafeZoneImages(zone.id);
@@ -37,21 +48,55 @@ export function SafeZonesPage({ safeZones }: SafeZonesPageProps) {
     }
   }
 
+  function closeGallery() {
+    setGalleryZone(null);
+    setLightboxIdx(null);
+  }
+
+  useEffect(() => {
+    if (!galleryZone) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (lightboxIdx !== null) {
+          setLightboxIdx(null);
+        } else {
+          setGalleryZone(null);
+        }
+      } else if (lightboxIdx !== null && galleryImages.length > 1) {
+        if (e.key === 'ArrowRight') {
+          setLightboxIdx((prev) => (prev === null ? 0 : (prev + 1) % galleryImages.length));
+        } else if (e.key === 'ArrowLeft') {
+          setLightboxIdx((prev) =>
+            prev === null ? 0 : (prev - 1 + galleryImages.length) % galleryImages.length
+          );
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [galleryZone, lightboxIdx, galleryImages.length]);
+
+  const activeLightboxImage =
+    lightboxIdx !== null && galleryImages[lightboxIdx] ? galleryImages[lightboxIdx] : null;
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 sm:space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-2xl font-extrabold text-slate-900">จุดปลอดภัยและศูนย์พักพิง จ.เชียงราย</h1>
-          <p className="mt-1 text-sm text-slate-600">
-            ตรวจสอบศูนย์พักพิง โรงพยาบาล และจุดกระจายสิ่งของที่เปิดให้บริการพร้อมความจุปัจจุบันและภาพสถานที่จริง
+          <h1 className="text-xl font-bold text-[#1A1A1A] sm:text-2xl">
+            จุดปลอดภัยและศูนย์พักพิง จ.เชียงราย
+          </h1>
+          <p className="mt-1 text-xs text-[#6B6B68] sm:text-sm">
+            ตรวจสอบศูนย์พักพิง โรงพยาบาล และจุดกระจายสิ่งของที่เปิดให้บริการพร้อมความจุและภาพสถานที่จริง
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-2">
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
           <select
+            aria-label="กรองตามอำเภอ"
             value={district}
             onChange={(e) => setDistrict(e.target.value)}
-            className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-sky-500 focus:outline-none"
+            className="min-h-[42px] rounded-lg border border-[#EAEAEA] bg-white px-3 py-2 text-xs text-[#1A1A1A] focus:border-[#1A1A1A] focus:outline-none sm:text-sm"
           >
             <option value="">ทุกอำเภอ</option>
             {CHIANG_RAI_DISTRICTS.map((d) => (
@@ -62,9 +107,10 @@ export function SafeZonesPage({ safeZones }: SafeZonesPageProps) {
           </select>
 
           <select
+            aria-label="กรองตามประเภท"
             value={type}
             onChange={(e) => setType(e.target.value)}
-            className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-sky-500 focus:outline-none"
+            className="min-h-[42px] rounded-lg border border-[#EAEAEA] bg-white px-3 py-2 text-xs text-[#1A1A1A] focus:border-[#1A1A1A] focus:outline-none sm:text-sm"
           >
             <option value="">ทุกประเภท</option>
             <option value="shelter">ศูนย์พักพิง</option>
@@ -74,166 +120,283 @@ export function SafeZonesPage({ safeZones }: SafeZonesPageProps) {
         </div>
       </div>
 
-      <ChiangRaiMap safeZones={filtered} heightClass="h-[400px]" showLayerControls={false} />
+      <ChiangRaiMap
+        safeZones={filtered}
+        heightClass="h-[300px] sm:h-[400px]"
+        showLayerControls={false}
+      />
 
-      <div className="grid gap-4 md:grid-cols-2">
-        {filtered.map((z) => {
-          const pct = z.capacity > 0 ? Math.min(100, Math.round((z.occupied / z.capacity) * 100)) : 0;
-          const available = Math.max(0, z.capacity - z.occupied);
-          return (
-            <div
-              key={z.id}
-              className="flex flex-col justify-between overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs"
-            >
-              {z.cover_image && (
-                <button
-                  type="button"
-                  onClick={() => openGallery(z)}
-                  className="relative block h-40 w-full overflow-hidden bg-slate-100 text-left"
-                >
-                  <img
-                    src={z.cover_image}
-                    alt={z.name}
-                    className="h-full w-full object-cover transition hover:scale-105"
-                  />
-                  <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-full bg-slate-900/75 px-2.5 py-1 text-[11px] font-semibold text-white">
-                    <Images className="h-3 w-3" /> {z.image_count || 1} รูปภาพ
-                  </span>
-                </button>
-              )}
-
-              <div className="flex flex-1 flex-col justify-between p-5">
-                <div>
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="flex items-center gap-1.5">
-                        <span className="inline-block rounded-md bg-[#F3F2EE] px-2 py-0.5 text-[11px] font-medium text-[#2F3437]">
-                          {SAFE_ZONE_TYPE_LABELS[z.type]}
-                        </span>
-                        <DemoBadge show={z.is_demo} />
-                      </div>
-                      <h3 className="mt-1.5 text-base font-bold text-slate-900">{z.name}</h3>
-                    </div>
-                    <span
-                      className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                        z.status === 'active'
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : z.status === 'full'
-                          ? 'bg-amber-100 text-amber-800'
-                          : 'bg-slate-100 text-slate-600'
-                      }`}
-                    >
-                      {z.status === 'active' ? 'เปิดรับอยู่' : z.status === 'full' ? 'เต็มแล้ว' : 'ปิดชั่วคราว'}
+      {filtered.length === 0 ? (
+        <div className="pf-card p-8 text-center text-sm text-[#6B6B68]">
+          ไม่พบจุดปลอดภัยที่ตรงกับเงื่อนไขที่เลือก
+        </div>
+      ) : (
+        <div className="grid gap-4 md:grid-cols-2">
+          {filtered.map((z) => {
+            const pct = z.capacity > 0 ? Math.min(100, Math.round((z.occupied / z.capacity) * 100)) : 0;
+            const available = Math.max(0, z.capacity - z.occupied);
+            return (
+              <article
+                key={z.id}
+                className="pf-card-interactive flex flex-col justify-between overflow-hidden"
+              >
+                {z.cover_image && (
+                  <button
+                    type="button"
+                    onClick={() => openGallery(z)}
+                    className="group relative block h-44 w-full overflow-hidden bg-[#F3F2EE] text-left sm:h-48"
+                  >
+                    <img
+                      src={z.cover_image}
+                      alt={z.name}
+                      loading="lazy"
+                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                    />
+                    <span className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1.5 rounded-full bg-[#1A1A1A]/80 px-2.5 py-1 text-[11px] font-medium text-white">
+                      <Images className="h-3.5 w-3.5" /> {z.image_count || 1} รูปภาพ
                     </span>
-                  </div>
+                  </button>
+                )}
 
-                  <p className="mt-2 flex items-start gap-1.5 text-xs text-slate-600">
-                    <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
-                    <span>{z.address}</span>
-                  </p>
-
-                  {z.details && <p className="mt-2 text-xs text-slate-600">{z.details}</p>}
-
-                  <div className="mt-4">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-slate-500">ความจุที่ใช้ไป</span>
-                      <span className="font-semibold text-slate-800">
-                        ว่างอีก {available} / {z.capacity} คน ({pct}%)
+                <div className="flex flex-1 flex-col justify-between p-4 sm:p-5">
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="inline-block rounded-md bg-[#F3F2EE] px-2 py-0.5 text-[11px] font-medium text-[#2F3437]">
+                            {SAFE_ZONE_TYPE_LABELS[z.type]}
+                          </span>
+                          <DemoBadge show={z.is_demo} />
+                        </div>
+                        <h3 className="mt-1.5 text-base font-bold leading-snug text-[#1A1A1A]">
+                          {z.name}
+                        </h3>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                          z.status === 'active'
+                            ? 'bg-[#EDF3EC] text-[#346538]'
+                            : z.status === 'full'
+                            ? 'bg-[#FBF3DB] text-[#956400]'
+                            : 'bg-[#F3F2EE] text-[#6B6B68]'
+                        }`}
+                      >
+                        {z.status === 'active'
+                          ? 'เปิดรับอยู่'
+                          : z.status === 'full'
+                          ? 'เต็มแล้ว'
+                          : 'ปิดชั่วคราว'}
                       </span>
                     </div>
-                    <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-slate-100">
-                      <div
-                        className={`h-full rounded-full ${
-                          pct >= 90 ? 'bg-rose-500' : pct >= 70 ? 'bg-amber-500' : 'bg-emerald-500'
-                        }`}
-                        style={{ width: `${pct}%` }}
-                      />
+
+                    <p className="mt-2 flex items-start gap-1.5 text-xs text-[#6B6B68]">
+                      <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#6B6B68]" />
+                      <span>{z.address}</span>
+                    </p>
+
+                    {z.details && <p className="mt-2 text-xs text-[#2F3437]">{z.details}</p>}
+
+                    <div className="mt-4">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-[#6B6B68]">ความจุที่ใช้ไป</span>
+                        <span className="font-mono font-semibold text-[#1A1A1A]">
+                          ว่าง {available} / {z.capacity} คน ({pct}%)
+                        </span>
+                      </div>
+                      <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-[#F3F2EE]">
+                        <div
+                          className={`h-full rounded-full transition-[width] duration-300 ${
+                            pct >= 90 ? 'bg-[#B4232A]' : pct >= 70 ? 'bg-[#956400]' : 'bg-[#346538]'
+                          }`}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="mt-4 flex flex-col gap-2.5 border-t border-[#EAEAEA] pt-3 text-xs sm:flex-row sm:items-center sm:justify-between">
+                    {z.contact_phone ? (
+                      <a
+                        href={`tel:${z.contact_phone}`}
+                        className="inline-flex min-h-[36px] items-center gap-1.5 font-medium text-[#2F3437] hover:text-[#1F6C9F]"
+                      >
+                        <Phone className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">
+                          {z.contact_name ? `${z.contact_name} • ` : ''}
+                          {z.contact_phone}
+                        </span>
+                      </a>
+                    ) : (
+                      <span className="text-[#6B6B68]">ไม่มีเบอร์ติดต่อ</span>
+                    )}
+
+                    <div className="flex items-center gap-2">
+                      {(z.image_count ?? 0) > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => openGallery(z)}
+                          className="pf-btn-secondary inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 px-3 py-2 font-medium sm:flex-none"
+                        >
+                          <Images className="h-3.5 w-3.5" /> แกลเลอรี ({z.image_count})
+                        </button>
+                      )}
+                      <a
+                        href={`https://www.google.com/maps/search/?api=1&query=${z.latitude},${z.longitude}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="pf-btn-primary inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 px-3 py-2 font-medium sm:flex-none"
+                      >
+                        นำทาง
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </a>
                     </div>
                   </div>
                 </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
 
-                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs">
-                  {z.contact_phone ? (
-                    <a
-                      href={`tel:${z.contact_phone}`}
-                      className="inline-flex items-center gap-1.5 font-semibold text-slate-700 hover:text-sky-600"
-                    >
-                      <Phone className="h-3.5 w-3.5" />
-                      {z.contact_name ? `${z.contact_name} • ` : ''}
-                      {z.contact_phone}
-                    </a>
-                  ) : (
-                    <span className="text-slate-400">ไม่มีเบอร์ติดต่อ</span>
-                  )}
-
-                  <div className="flex items-center gap-1.5">
-                    {(z.image_count ?? 0) > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => openGallery(z)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-50"
-                      >
-                        <Images className="h-3.5 w-3.5" /> ดูรูป ({z.image_count})
-                      </button>
-                    )}
-                    <a
-                      href={`https://www.google.com/maps/search/?api=1&query=${z.latitude},${z.longitude}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 rounded-lg bg-sky-50 px-3 py-1.5 font-semibold text-sky-700 hover:bg-sky-100"
-                    >
-                      นำทาง Google Maps
-                      <ExternalLink className="h-3.5 w-3.5" />
-                    </a>
-                  </div>
-                </div>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-      {/* Multi-Image Lightbox Modal */}
+      {/* Multi-Image Gallery Sheet / Modal */}
       {galleryZone && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/70 p-4">
-          <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-3xl bg-white p-6 shadow-xl">
-            <div className="flex items-center justify-between gap-3 border-b border-slate-100 pb-3">
-              <div>
-                <h3 className="text-lg font-bold text-slate-900">{galleryZone.name}</h3>
-                <p className="text-xs text-slate-500">ภาพสถานที่จริง • อ.{galleryZone.district}</p>
+        <div
+          className="pf-animate-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-0 sm:items-center sm:p-4"
+          onClick={closeGallery}
+        >
+          <div
+            className="pf-animate-sheet max-h-[88vh] w-full max-w-3xl overflow-y-auto rounded-t-2xl border border-[#EAEAEA] bg-white p-4 sm:rounded-xl sm:p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-[#EAEAEA] bg-white pb-3">
+              <div className="min-w-0">
+                <h3 className="truncate text-base font-bold text-[#1A1A1A] sm:text-lg">
+                  {galleryZone.name}
+                </h3>
+                <p className="text-xs text-[#6B6B68]">
+                  ภาพสถานที่จริง • อ.{galleryZone.district}
+                  {galleryImages.length > 0 ? ` • แตะรูปเพื่อขยายเต็มจอ` : ''}
+                </p>
               </div>
               <button
-                onClick={() => setGalleryZone(null)}
-                className="rounded-full p-1.5 text-slate-500 hover:bg-slate-100"
+                type="button"
+                onClick={closeGallery}
+                aria-label="ปิดแกลเลอรี"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#EAEAEA] text-[#6B6B68] hover:bg-[#F7F6F3] hover:text-[#1A1A1A]"
               >
-                <X className="h-5 w-5" />
+                <X className="h-4 w-4" />
               </button>
             </div>
 
             {loadingGallery ? (
-              <p className="py-10 text-center text-sm text-slate-500">กำลังโหลดรูปภาพ...</p>
+              <div className="grid grid-cols-2 gap-3 py-5 sm:gap-4">
+                {[1, 2].map((i) => (
+                  <div key={i} className="h-40 animate-pulse rounded-xl bg-[#F3F2EE] sm:h-52" />
+                ))}
+              </div>
             ) : galleryImages.length === 0 ? (
-              <p className="py-10 text-center text-sm text-slate-500">ยังไม่มีรูปภาพสำหรับจุดปลอดภัยนี้</p>
+              <p className="py-10 text-center text-sm text-[#6B6B68]">
+                ยังไม่มีรูปภาพสำหรับจุดปลอดภัยนี้
+              </p>
             ) : (
-              <div className="mt-4 grid gap-4 sm:grid-cols-2">
-                {galleryImages.map((img) => (
+              <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4">
+                {galleryImages.map((img, idx) => (
                   <figure
                     key={img.id}
-                    className="overflow-hidden rounded-2xl border border-slate-200 bg-slate-50"
+                    className="group overflow-hidden rounded-xl border border-[#EAEAEA] bg-[#FBFBFA]"
                   >
-                    <img
-                      src={img.image_url}
-                      alt={img.caption || galleryZone.name}
-                      className="h-52 w-full object-cover"
-                    />
+                    <button
+                      type="button"
+                      onClick={() => setLightboxIdx(idx)}
+                      className="relative block h-48 w-full overflow-hidden bg-[#F3F2EE] text-left sm:h-52"
+                    >
+                      <img
+                        src={img.image_url}
+                        alt={img.caption || galleryZone.name}
+                        loading="lazy"
+                        className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                      />
+                      <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-md bg-black/65 px-2 py-1 text-[11px] font-medium text-white opacity-90 sm:opacity-0 sm:transition-opacity sm:group-hover:opacity-100">
+                        <ZoomIn className="h-3 w-3" /> ขยาย
+                      </span>
+                    </button>
                     {img.caption && (
-                      <figcaption className="px-3 py-2 text-xs text-slate-700">
+                      <figcaption className="px-3 py-2 text-xs text-[#2F3437]">
                         {img.caption}
                       </figcaption>
                     )}
                   </figure>
                 ))}
               </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Fullscreen Lightbox Viewer */}
+      {activeLightboxImage && galleryZone && (
+        <div
+          className="pf-animate-backdrop fixed inset-0 z-[60] flex flex-col items-center justify-center bg-black/90 p-3 sm:p-6"
+          onClick={() => setLightboxIdx(null)}
+        >
+          <div
+            className="pf-animate-popup relative flex max-h-full w-full max-w-4xl flex-col items-center"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-3 flex w-full items-center justify-between text-xs text-white/90">
+              <span className="truncate font-medium">
+                {galleryZone.name} ({(lightboxIdx ?? 0) + 1} / {galleryImages.length})
+              </span>
+              <button
+                type="button"
+                onClick={() => setLightboxIdx(null)}
+                aria-label="ปิดภาพขยาย"
+                className="flex h-10 w-10 items-center justify-center rounded-lg bg-white/15 text-white hover:bg-white/25"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="relative flex w-full items-center justify-center">
+              {galleryImages.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLightboxIdx((prev) =>
+                      prev === null ? 0 : (prev - 1 + galleryImages.length) % galleryImages.length
+                    )
+                  }
+                  aria-label="รูปก่อนหน้า"
+                  className="absolute left-2 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80"
+                >
+                  <ChevronLeft className="h-5 w-5" />
+                </button>
+              )}
+
+              <img
+                src={activeLightboxImage.image_url}
+                alt={activeLightboxImage.caption || galleryZone.name}
+                className="max-h-[75vh] w-auto max-w-full rounded-lg object-contain"
+              />
+
+              {galleryImages.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLightboxIdx((prev) => (prev === null ? 0 : (prev + 1) % galleryImages.length))
+                  }
+                  aria-label="รูปถัดไป"
+                  className="absolute right-2 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80"
+                >
+                  <ChevronRight className="h-5 w-5" />
+                </button>
+              )}
+            </div>
+
+            {activeLightboxImage.caption && (
+              <p className="mt-3 rounded-lg bg-black/60 px-4 py-2 text-center text-xs text-white/95 sm:text-sm">
+                {activeLightboxImage.caption}
+              </p>
             )}
           </div>
         </div>

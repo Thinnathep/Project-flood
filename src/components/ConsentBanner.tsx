@@ -64,7 +64,7 @@ export function ConsentBanner({
         <div
           role="dialog"
           aria-label="ความยินยอมข้อมูลฉุกเฉินและคุกกี้"
-          className="fixed inset-x-3 bottom-[76px] z-40 mx-auto max-w-3xl rounded-xl border border-[#EAEAEA] bg-white p-4 shadow-[0_2px_12px_rgba(0,0,0,0.06)] lg:bottom-4"
+          className="pf-animate-sheet fixed inset-x-3 bottom-[76px] z-40 mx-auto max-w-3xl rounded-xl border border-[#EAEAEA] bg-white p-4 shadow-[0_2px_12px_rgba(0,0,0,0.06)] lg:bottom-4"
         >
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-start gap-2.5">
@@ -101,8 +101,14 @@ export function ConsentBanner({
       )}
 
       {profileModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-4">
-          <div className="w-full max-w-lg rounded-t-2xl border border-[#EAEAEA] bg-white p-5 sm:rounded-xl">
+        <div
+          className="pf-animate-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-4"
+          onClick={onCloseProfileModal}
+        >
+          <div
+            className="pf-animate-sheet max-h-[88vh] w-full max-w-lg overflow-y-auto rounded-t-2xl border border-[#EAEAEA] bg-white p-5 sm:rounded-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="flex items-center justify-between border-b border-[#EAEAEA] pb-3">
               <div className="flex items-center gap-2">
                 <SlidersHorizontal className="h-4 w-4 text-[#1A1A1A]" />

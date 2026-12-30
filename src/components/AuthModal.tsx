@@ -61,8 +61,14 @@ export function AuthModal({ open, onClose, onAuthenticated, onEnterAdmin }: Auth
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-4">
-      <div className="w-full max-w-md rounded-t-2xl border border-[#EAEAEA] bg-white p-6 sm:rounded-xl">
+    <div
+      className="pf-animate-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-4"
+      onClick={onClose}
+    >
+      <div
+        className="pf-animate-sheet w-full max-w-md rounded-t-2xl border border-[#EAEAEA] bg-white p-6 sm:rounded-xl"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="flex items-center justify-between">
           <h2 className="text-base font-bold text-[#1A1A1A]">
             {mode === 'login' ? 'เข้าสู่ระบบสมาชิก' : 'สมัครสมาชิกใหม่'}
