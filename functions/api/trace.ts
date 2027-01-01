@@ -1,6 +1,6 @@
 import { getSql, json, errorJson, maskPhone, type Env } from '../_lib/db';
 import { getSessionUser } from '../_lib/auth';
-import { computeDaysUntilExpiry, computeExpiryState } from '../_lib/shippingRules';
+import { computeDaysUntilExpiry, computeExpiryState, toIsoDate } from '../_lib/shippingRules';
 
 /**
  * 2-Tier Public & Admin Traceability Endpoint
@@ -131,7 +131,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
           step: 'in_warehouse',
           title: `รับเข้าคลังตัวกลางแล้ว (รหัสล็อต ${l.lot_code})`,
           detail: `${l.warehouse_location} • คงเหลือในคลัง ${l.remaining_qty}/${l.initial_qty} ${l.unit}${
-            l.expires_at ? ` • หมดอายุ ${String(l.expires_at).slice(0, 10)}` : ''
+            toIsoDate(l.expires_at) ? ` • หมดอายุ ${toIsoDate(l.expires_at)}` : ''
           }`,
           at: l.created_at,
         })),
@@ -152,12 +152,15 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
           ...don,
           donor_phone: isAdmin ? don.donor_phone : maskPhone(String(don.donor_phone)),
         },
-        lots: lots.map((l) => ({
-          ...l,
-          expires_at: l.expires_at ? String(l.expires_at).slice(0, 10) : null,
-          expiry_state: computeExpiryState(l.expires_at ? String(l.expires_at) : null),
-          days_until_expiry: computeDaysUntilExpiry(l.expires_at ? String(l.expires_at) : null),
-        })),
+        lots: lots.map((l) => {
+          const expStr = toIsoDate(l.expires_at);
+          return {
+            ...l,
+            expires_at: expStr,
+            expiry_state: computeExpiryState(expStr),
+            days_until_expiry: computeDaysUntilExpiry(expStr),
+          };
+        }),
         dispatches,
         timeline,
       });
@@ -190,7 +193,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
         ORDER BY m.created_at ASC
       `;
 
-      const expStr = lot.expires_at ? String(lot.expires_at).slice(0, 10) : null;
+      const expStr = toIsoDate(lot.expires_at);
       return json({
         kind: 'lot',
         code: lot.lot_code,

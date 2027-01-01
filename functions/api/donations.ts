@@ -4,6 +4,7 @@ import { generateTaggedCode, hashIp } from '../_lib/security';
 import { assessSubmissionRisk } from '../_lib/antifraud';
 import {
   DEFAULT_TRANSIT_DAYS,
+  toIsoDate,
   validateDonationShippingAndExpiry,
   type OriginScope,
   type PerishabilityType,
@@ -42,7 +43,9 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
           d.created_at DESC
         LIMIT 150
       `;
-      return json({ donations: rows });
+      return json({
+        donations: rows.map((r) => ({ ...r, expires_at: toIsoDate(r.expires_at) })),
+      });
     }
 
     const rows = await sql`
@@ -55,7 +58,9 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       WHERE d.user_id = ${user.id}
       ORDER BY d.created_at DESC
     `;
-    return json({ donations: rows });
+    return json({
+      donations: rows.map((r) => ({ ...r, expires_at: toIsoDate(r.expires_at) })),
+    });
   } catch (err) {
     return errorJson(err instanceof Error ? err.message : 'Failed to load donations', 500);
   }
@@ -213,12 +218,8 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env }) => {
     ).trim();
     const overrideExpiresAt =
       body.expires_at !== undefined
-        ? body.expires_at
-          ? String(body.expires_at).slice(0, 10)
-          : null
-        : existing.expires_at
-        ? String(existing.expires_at).slice(0, 10)
-        : null;
+        ? toIsoDate(body.expires_at)
+        : toIsoDate(existing.expires_at);
 
     const [updated] = await sql`
       UPDATE donations

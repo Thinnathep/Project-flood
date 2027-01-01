@@ -32,15 +32,27 @@ export interface ShippingValidationResult {
   remainingAfterTransit: number | null;
 }
 
-export function computeDaysUntilExpiry(expiresAt: string | null | undefined): number | null {
-  if (!expiresAt) return null;
-  const parsed = new Date(`${expiresAt.slice(0, 10)}T23:59:59Z`);
+export function toIsoDate(val: unknown): string | null {
+  if (!val) return null;
+  if (val instanceof Date) {
+    return Number.isNaN(val.getTime()) ? null : val.toISOString().slice(0, 10);
+  }
+  const s = String(val).trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);
+}
+
+export function computeDaysUntilExpiry(expiresAt: string | Date | null | undefined): number | null {
+  const iso = toIsoDate(expiresAt);
+  if (!iso) return null;
+  const parsed = new Date(`${iso}T23:59:59Z`);
   if (Number.isNaN(parsed.getTime())) return null;
   const diffMs = parsed.getTime() - Date.now();
   return Math.floor(diffMs / (1000 * 60 * 60 * 24));
 }
 
-export function computeExpiryState(expiresAt: string | null | undefined): ExpiryState {
+export function computeExpiryState(expiresAt: string | Date | null | undefined): ExpiryState {
   const days = computeDaysUntilExpiry(expiresAt);
   if (days === null) return 'no_expiry';
   if (days < 0) return 'expired';

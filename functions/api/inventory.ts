@@ -1,7 +1,7 @@
 import { getSql, json, errorJson, maskPhone, type Env } from '../_lib/db';
 import { getSessionUser } from '../_lib/auth';
 import { generateTaggedCode } from '../_lib/security';
-import { computeDaysUntilExpiry, computeExpiryState } from '../_lib/shippingRules';
+import { computeDaysUntilExpiry, computeExpiryState, toIsoDate } from '../_lib/shippingRules';
 import { writeAuditLog } from '../_lib/audit';
 import { withEdgeCache } from '../_lib/cache';
 
@@ -95,7 +95,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       ]);
 
       const enrichedLots = lots.map((l) => {
-        const expStr = l.expires_at ? String(l.expires_at).slice(0, 10) : null;
+        const expStr = toIsoDate(l.expires_at);
         return {
           ...l,
           expires_at: expStr,
@@ -106,7 +106,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       });
 
       const enrichedItems = items.map((it) => {
-        const earliest = it.earliest_expiry ? String(it.earliest_expiry).slice(0, 10) : null;
+        const earliest = toIsoDate(it.earliest_expiry);
         return {
           ...it,
           earliest_expiry: earliest,
@@ -432,7 +432,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env }) => {
       usedLots.push({
         lot_code: String(lot.lot_code),
         qty: take,
-        expires_at: lot.expires_at ? String(lot.expires_at).slice(0, 10) : null,
+        expires_at: toIsoDate(lot.expires_at),
       });
       remainingToDeduct -= take;
     }
