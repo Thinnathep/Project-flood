@@ -1,25 +1,29 @@
 import { getSql, json, errorJson, type Env } from '../_lib/db';
 import { getSessionUser } from '../_lib/auth';
+import { withEdgeCache } from '../_lib/cache';
+import { writeAuditLog } from '../_lib/audit';
 
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
-  try {
-    const url = new URL(request.url);
-    const district = url.searchParams.get('district') || '';
-    const sql = getSql(env);
+  return withEdgeCache(request, 20, 60, async () => {
+    try {
+      const url = new URL(request.url);
+      const district = url.searchParams.get('district') || '';
+      const sql = getSql(env);
 
-    const rows = await sql`
-      SELECT *
-      FROM donation_requests
-      WHERE (${district} = '' OR district = ${district})
-      ORDER BY
-        CASE status WHEN 'open' THEN 1 WHEN 'fulfilled' THEN 2 ELSE 3 END,
-        CASE urgency WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 ELSE 4 END,
-        created_at DESC
-    `;
-    return json({ donationRequests: rows });
-  } catch (err) {
-    return errorJson(err instanceof Error ? err.message : 'Failed to load donation requests', 500);
-  }
+      const rows = await sql`
+        SELECT *
+        FROM donation_requests
+        WHERE (${district} = '' OR district = ${district})
+        ORDER BY
+          CASE status WHEN 'open' THEN 1 WHEN 'fulfilled' THEN 2 ELSE 3 END,
+          CASE urgency WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 ELSE 4 END,
+          created_at DESC
+      `;
+      return json({ donationRequests: rows });
+    } catch (err) {
+      return errorJson(err instanceof Error ? err.message : 'Failed to load donation requests', 500);
+    }
+  });
 };
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
@@ -57,6 +61,14 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       )
       RETURNING *
     `;
+    await writeAuditLog(sql, env, request, {
+      actor: user,
+      action: 'donation_request.create',
+      entityType: 'donation_request',
+      entityId: Number(created.id),
+      summary: `สร้างประกาศต้องการสิ่งของ: ${title} (${Number(body.target_qty || 10)} ${String(body.unit || 'ชุด')}, อ.${district})`,
+    });
+
     return json({ donationRequest: created }, 201);
   } catch (err) {
     return errorJson(err instanceof Error ? err.message : 'Failed to create donation request', 500);

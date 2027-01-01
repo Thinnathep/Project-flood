@@ -21,6 +21,7 @@ import type {
   SafeZone,
   SiteSettings,
   SummaryStats,
+  TraceResult,
 } from '../types';
 import { EMERGENCY_TYPE_LABELS, HELP_STATUS_META } from '../types';
 import { api } from '../lib/api';
@@ -52,7 +53,7 @@ export function HomePage({
   onNavigate,
 }: HomePageProps) {
   const [code, setCode] = useState('');
-  const [lookupResult, setLookupResult] = useState<HelpRequest | null>(null);
+  const [traceResult, setTraceResult] = useState<TraceResult | null>(null);
   const [lookupError, setLookupError] = useState('');
   const [searching, setSearching] = useState(false);
 
@@ -65,12 +66,12 @@ export function HomePage({
     if (!code.trim()) return;
     setSearching(true);
     setLookupError('');
-    setLookupResult(null);
+    setTraceResult(null);
     try {
-      const res = await api.getHelpRequests({ tracking_code: code.trim() });
-      if (res.request) setLookupResult(res.request);
+      const res = await api.traceCode(code.trim());
+      setTraceResult(res);
     } catch (err) {
-      setLookupError(err instanceof Error ? err.message : 'ไม่พบรหัสติดตามนี้');
+      setLookupError(err instanceof Error ? err.message : 'ไม่พบรหัสติดตามนี้ในระบบ');
     } finally {
       setSearching(false);
     }
@@ -240,13 +241,18 @@ export function HomePage({
         </div>
       </section>
 
-      {/* Tracking Code Lookup */}
+      {/* Universal 2-Tier Traceability Lookup (CR / DON / LOT / DSP) */}
       <section className="pf-card p-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h2 className="text-sm font-bold text-[#1A1A1A]">เช็กสถานะด้วยรหัสติดตาม</h2>
+            <h2 className="text-sm font-bold text-[#1A1A1A]">
+              ตรวจสอบสถานะและตามรอยสิ่งของโปร่งใส (SOS / บริจาค / คลัง Lot)
+            </h2>
             <p className="text-xs text-[#6B6B68]">
-              กรอกรหัสที่ได้หลังแจ้งเหตุ เช่น{' '}
+              รองรับรหัส <span className="font-mono">CR-</span> (แจ้งเหตุ),{' '}
+              <span className="font-mono">DON-</span> (บริจาค),{' '}
+              <span className="font-mono">LOT-</span> (ล็อตคลัง),{' '}
+              <span className="font-mono">DSP-</span> (ใบจ่ายของ) เช่น{' '}
               <button
                 type="button"
                 onClick={() => setCode('CR-2027-M101')}
@@ -254,57 +260,78 @@ export function HomePage({
               >
                 CR-2027-M101
               </button>
+              {' หรือ '}
+              <button
+                type="button"
+                onClick={() => setCode('LOT-INIT-0001')}
+                className="font-mono font-medium text-[#1F6C9F] underline"
+              >
+                LOT-INIT-0001
+              </button>
             </p>
           </div>
           <form onSubmit={handleLookup} className="flex w-full max-w-md gap-2">
             <input
               value={code}
               onChange={(e) => setCode(e.target.value)}
-              placeholder="กรอกรหัสติดตาม..."
-              className="flex-1 rounded-md border border-[#EAEAEA] bg-white px-3 py-2 font-mono text-sm uppercase focus:border-[#1A1A1A] focus:outline-none"
+              placeholder="กรอกรหัส CR / DON / LOT / DSP..."
+              className="min-h-[42px] flex-1 rounded-md border border-[#EAEAEA] bg-white px-3 py-2 font-mono text-sm uppercase focus:border-[#1A1A1A] focus:outline-none"
             />
             <button
               type="submit"
               disabled={searching}
-              className="pf-btn-primary inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold disabled:opacity-50"
+              className="pf-btn-primary inline-flex min-h-[42px] items-center gap-1.5 px-4 py-2 text-xs font-semibold disabled:opacity-50"
             >
               <Search className="h-3.5 w-3.5" />
-              ค้นหา
+              ตามรอย
             </button>
           </form>
         </div>
 
         {lookupError && (
-          <div className="mt-3 rounded-md bg-[#FDEBEC] px-3 py-2 text-xs text-[#9F2F2D]">
+          <div className="pf-animate-page mt-3 rounded-md bg-[#FDEBEC] px-3 py-2 text-xs text-[#9F2F2D]">
             {lookupError}
           </div>
         )}
 
-        {lookupResult && (
-          <div className="mt-4 rounded-lg border border-[#BDE0F8] bg-[#E1F3FE]/50 p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 font-mono text-sm font-bold text-[#1A1A1A]">
-                <span>{lookupResult.tracking_code}</span>
-                <span className="font-sans text-xs font-medium text-[#6B6B68]">
-                  อ.{lookupResult.district}
+        {traceResult && (
+          <div className="pf-animate-page mt-4 rounded-lg border border-[#EAEAEA] bg-[#FBFBFA] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EAEAEA] pb-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded bg-[#1A1A1A] px-2 py-0.5 font-mono text-xs font-bold text-white">
+                  {traceResult.code}
                 </span>
-                <DemoBadge show={lookupResult.is_demo} />
+                <span className="text-xs font-semibold text-[#2F3437]">
+                  {traceResult.kind === 'help_request'
+                    ? 'เคสขอความช่วยเหลือ SOS'
+                    : traceResult.kind === 'donation'
+                    ? 'รายการบริจาค (คลังตัวกลาง -> ปลายทาง)'
+                    : traceResult.kind === 'lot'
+                    ? 'ล็อตสินค้าในคลังกลาง'
+                    : 'ใบส่งมอบ/เบิกจ่ายสิ่งของ'}
+                </span>
+                <DemoBadge show={Boolean(traceResult.record.is_demo)} />
               </div>
-              <span
-                className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${HELP_STATUS_META[lookupResult.status].badgeClass}`}
-              >
-                {HELP_STATUS_META[lookupResult.status].label}
-              </span>
+              {typeof traceResult.record.status === 'string' && (
+                <span className="rounded-full bg-[#EDF3EC] px-2.5 py-0.5 text-[11px] font-semibold text-[#346538]">
+                  สถานะ: {traceResult.record.status}
+                </span>
+              )}
             </div>
-            <p className="mt-2 text-sm text-[#2F3437]">{lookupResult.description}</p>
-            <div className="mt-1.5 text-xs text-[#6B6B68]">
-              จุดสังเกต: {lookupResult.location_text} • ผู้แจ้ง: {lookupResult.reporter_name} (
-              {lookupResult.reporter_phone})
-            </div>
-            {lookupResult.response_note && (
-              <div className="mt-2.5 rounded-md border border-[#EAEAEA] bg-white p-2.5 text-xs text-[#1A1A1A]">
-                <strong>บันทึกศูนย์ฯ:</strong> {lookupResult.response_note}
-              </div>
+
+            {traceResult.timeline.length > 0 && (
+              <ol className="mt-3 space-y-2.5 border-l-2 border-[#EAEAEA] pl-4">
+                {traceResult.timeline.map((step, i) => (
+                  <li key={`${step.step}-${i}`} className="relative">
+                    <span className="absolute -left-[21px] top-1.5 h-2.5 w-2.5 rounded-full border-2 border-white bg-[#1A1A1A]" />
+                    <div className="text-xs font-bold text-[#1A1A1A]">{step.title}</div>
+                    <div className="text-xs text-[#2F3437]">{step.detail}</div>
+                    <div className="mt-0.5 font-mono text-[10px] text-[#6B6B68]">
+                      {new Date(step.at).toLocaleString('th-TH')}
+                    </div>
+                  </li>
+                ))}
+              </ol>
             )}
           </div>
         )}

@@ -1,5 +1,6 @@
 import type {
   AdminUser,
+  AuditLogEntry,
   ContactMessage,
   DemoDataSummary,
   Donation,
@@ -8,6 +9,7 @@ import type {
   ForumPost,
   HelpRequest,
   InventoryItem,
+  InventoryLot,
   InventoryMovement,
   LiveRainSummary,
   LiveWaterStation,
@@ -16,14 +18,16 @@ import type {
   SafeZoneImage,
   SiteSettings,
   SummaryStats,
+  TraceResult,
   User,
   Volunteer,
   VolunteerSummary,
   WaterReport,
 } from '../types';
+import { queuedFetch } from './requestQueue';
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, {
+  const res = await queuedFetch(path, {
     credentials: 'include',
     headers: {
       'Content-Type': 'application/json',
@@ -46,6 +50,10 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
+
+  // Universal Public & Admin Traceability (CR / DON / LOT / DSP)
+  traceCode: (code: string) =>
+    request<TraceResult>(`/api/trace?code=${encodeURIComponent(code.trim())}`),
 
   getMe: () => request<{ user: User | null }>('/api/auth/me'),
   login: (email: string, password: string) =>
@@ -110,7 +118,7 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  // Donations
+  // Donations & Escrow Warehouse Intake
   getDonationRequests: (district = '') => {
     const qs = new URLSearchParams();
     if (district) qs.set('district', district);
@@ -130,10 +138,14 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  updateDonationStatus: (id: number, status: Donation['status']) =>
-    request<{ donation: Donation }>('/api/donations', {
+  updateDonationStatus: (
+    id: number,
+    status: Donation['status'],
+    opts?: { warehouse_location?: string; expires_at?: string | null; inventory_item_id?: number | null }
+  ) =>
+    request<{ donation: Donation; lot?: InventoryLot | null }>('/api/donations', {
       method: 'PATCH',
-      body: JSON.stringify({ id, status }),
+      body: JSON.stringify({ id, status, ...(opts || {}) }),
     }),
 
   // Water Levels, Rainfall 24h & Weather/Flood Forecast
@@ -168,11 +180,13 @@ export const api = {
       body: JSON.stringify({ id, ...payload }),
     }),
 
-  // Relief Inventory Stock
+  // Relief Inventory Stock, Lots & FEFO Dispatch
   getInventory: () =>
-    request<{ items: InventoryItem[]; movements: InventoryMovement[] }>('/api/inventory'),
+    request<{ items: InventoryItem[]; lots: InventoryLot[]; movements: InventoryMovement[] }>(
+      '/api/inventory'
+    ),
   createInventoryItem: (payload: Record<string, unknown>) =>
-    request<{ item: InventoryItem }>('/api/inventory', {
+    request<{ item: InventoryItem; lot?: InventoryLot | null }>('/api/inventory', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
@@ -183,11 +197,28 @@ export const api = {
     recipient_name?: string;
     recipient_district?: string;
     safe_zone_id?: number | null;
+    help_request_id?: number | null;
+    lot_id?: number | null;
+    expires_at?: string | null;
+    origin_scope?: 'chiang_rai' | 'domestic_th' | 'international';
+    origin_country?: string;
+    warehouse_location?: string;
     reason?: string;
   }) =>
-    request<{ item: InventoryItem; movement: InventoryMovement }>('/api/inventory', {
+    request<{
+      item: InventoryItem;
+      lot?: InventoryLot;
+      handover_code?: string;
+      lots_used?: { lot_code: string; qty: number; expires_at: string | null }[];
+      movement: InventoryMovement;
+    }>('/api/inventory', {
       method: 'PATCH',
       body: JSON.stringify(payload),
+    }),
+  disposeInventoryLot: (lotId: number, action: 'dispose_lot' | 'quarantine_lot', reason?: string) =>
+    request<{ lot: InventoryLot; deducted: number }>('/api/inventory', {
+      method: 'PATCH',
+      body: JSON.stringify({ action, lot_id: lotId, reason }),
     }),
 
   // Forum & Official News/Alerts
@@ -234,13 +265,24 @@ export const api = {
       body: JSON.stringify({ id, ...payload }),
     }),
 
-  // Admin Users & Demo Data
+  // Admin Users, Audit Logs & Demo Data
   getAdminUsers: () => request<{ users: AdminUser[] }>('/api/admin/users'),
   updateAdminUser: (id: number, payload: { role?: 'member' | 'admin'; is_banned?: boolean }) =>
     request<{ user: AdminUser }>('/api/admin/users', {
       method: 'PATCH',
       body: JSON.stringify({ id, ...payload }),
     }),
+  getAuditLogs: (params?: { entity_type?: string; action?: string; q?: string; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.entity_type) qs.set('entity_type', params.entity_type);
+    if (params?.action) qs.set('action', params.action);
+    if (params?.q) qs.set('q', params.q);
+    if (params?.limit) qs.set('limit', String(params.limit));
+    return request<{
+      logs: AuditLogEntry[];
+      stats: { total: number; last_24h: number; security_events: number };
+    }>(`/api/admin/audit-logs?${qs.toString()}`);
+  },
   getDemoDataSummary: () => request<DemoDataSummary>('/api/admin/demo-data'),
   purgeDemoData: () =>
     request<{ ok: boolean; message: string }>('/api/admin/demo-data', { method: 'DELETE' }),

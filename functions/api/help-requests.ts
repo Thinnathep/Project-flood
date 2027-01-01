@@ -7,6 +7,9 @@ import {
   type Env,
 } from '../_lib/db';
 import { getSessionUser } from '../_lib/auth';
+import { hashIp } from '../_lib/security';
+import { assessSubmissionRisk } from '../_lib/antifraud';
+import { writeAuditLog } from '../_lib/audit';
 
 const VALID_TRIGGER_SOURCES = new Set([
   'manual_form',
@@ -32,7 +35,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
                urgency_level, people_count, district, subdistrict, location_text,
                latitude, longitude, description, image_url, status, response_note,
                gps_accuracy, battery_level, network_type, device_info,
-               trigger_source, offline_captured_at, consent_given, is_demo,
+               trigger_source, offline_captured_at, consent_given,
+               risk_score, risk_flags, is_demo,
                created_at, updated_at
         FROM help_requests
         WHERE UPPER(tracking_code) = ${trackingCode}
@@ -45,6 +49,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
           ...item,
           reporter_phone: isAdmin ? item.reporter_phone : maskPhone(String(item.reporter_phone)),
           device_info: isAdmin ? item.device_info : null,
+          risk_score: isAdmin ? item.risk_score : undefined,
+          risk_flags: isAdmin ? item.risk_flags : undefined,
         },
       });
     }
@@ -64,21 +70,25 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
              urgency_level, people_count, district, subdistrict, location_text,
              latitude, longitude, description, image_url, status, response_note,
              gps_accuracy, battery_level, network_type, device_info,
-             trigger_source, offline_captured_at, consent_given, is_demo,
+             trigger_source, offline_captured_at, consent_given,
+             risk_score, risk_flags, is_demo,
              created_at, updated_at
       FROM help_requests
       WHERE (${status} = '' OR status = ${status})
+        AND (${isAdmin} = TRUE OR status <> 'canceled')
       ORDER BY
         CASE status WHEN 'pending' THEN 1 WHEN 'verified' THEN 2 WHEN 'in_progress' THEN 3 ELSE 4 END,
         urgency_level DESC,
         created_at DESC
-      LIMIT 100
+      LIMIT 120
     `;
 
     const sanitized = rows.map((row) => ({
       ...row,
       reporter_phone: isAdmin ? row.reporter_phone : maskPhone(String(row.reporter_phone)),
       device_info: isAdmin ? row.device_info : null,
+      risk_score: isAdmin ? Number(row.risk_score || 0) : undefined,
+      risk_flags: isAdmin ? row.risk_flags || [] : undefined,
     }));
     return json({ requests: sanitized });
   } catch (err) {
@@ -126,10 +136,44 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     }
 
     const urgency = Math.min(5, Math.max(1, Number(body.urgency_level || (isRapidSos ? 5 : 3))));
-    const peopleCount = Math.max(1, Number(body.people_count || 1));
+    const peopleCount = Math.min(500, Math.max(1, Number(body.people_count || 1)));
     const imageUrl = body.image_url ? String(body.image_url).trim() : null;
     if (imageUrl && imageUrl.length > 350_000) {
       return errorJson('รูปภาพมีขนาดใหญ่เกินกำหนด กรุณาเลือกรูปที่เล็กลง', 400);
+    }
+
+    const sql = getSql(env);
+    const ipHash = await hashIp(request, env);
+
+    // Check recent duplicates in last 15 minutes by IP hash or phone
+    const dupRows = await sql`
+      SELECT COUNT(*)::int AS cnt
+      FROM help_requests
+      WHERE created_at >= NOW() - INTERVAL '15 minutes'
+        AND (ip_hash = ${ipHash} OR (reporter_phone = ${reporterPhone} AND reporter_phone NOT LIKE '%SOS%'))
+    `;
+    const recentDupCount = Number(dupRows[0]?.cnt || 0);
+
+    const risk = assessSubmissionRisk({
+      body,
+      phone: reporterPhone,
+      textToScan: `${reporterName} ${locationText} ${description}`,
+      latitude: hasValidGps ? lat : null,
+      longitude: hasValidGps ? lng : null,
+      isAuthenticated: Boolean(user),
+      isRapidSos,
+      recentDuplicateCount: recentDupCount,
+    });
+
+    if (risk.blocked) {
+      await writeAuditLog(sql, env, request, {
+        actor: user,
+        actorNameOverride: reporterName,
+        action: 'security.bot_blocked',
+        entityType: 'help_request',
+        summary: `บล็อกคำร้อง SOS อัตโนมัติ (${risk.riskFlags.join(', ')})`,
+      });
+      return errorJson(risk.blockReason || 'ไม่สามารถส่งคำร้องได้', 400);
     }
 
     const gpsAccRaw = body.gps_accuracy !== undefined && body.gps_accuracy !== null && body.gps_accuracy !== '' ? Number(body.gps_accuracy) : null;
@@ -140,7 +184,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     const consentGiven = Boolean(body.consent_given);
 
     const trackingCode = generateTrackingCode();
-    const sql = getSql(env);
 
     const [created] = await sql`
       INSERT INTO help_requests (
@@ -148,7 +191,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         urgency_level, people_count, district, subdistrict, location_text,
         latitude, longitude, description, image_url, status,
         gps_accuracy, battery_level, network_type, device_info,
-        trigger_source, offline_captured_at, consent_given, is_demo
+        trigger_source, offline_captured_at, consent_given,
+        risk_score, risk_flags, ip_hash, is_demo
       ) VALUES (
         ${trackingCode},
         ${user ? user.id : null},
@@ -172,10 +216,31 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         ${triggerSource},
         ${offlineCapturedAt},
         ${consentGiven},
+        ${risk.riskScore},
+        ${JSON.stringify(risk.riskFlags)}::jsonb,
+        ${ipHash},
         FALSE
       )
       RETURNING *
     `;
+
+    await writeAuditLog(sql, env, request, {
+      actor: user,
+      actorNameOverride: reporterName,
+      action: 'help.create',
+      entityType: 'help_request',
+      entityId: Number(created.id),
+      trackingRef: trackingCode,
+      summary: `แจ้งขอความช่วยเหลือ ${trackingCode} อ.${district} (${peopleCount} คน, ด่วน ${urgency}/5${risk.riskScore >= 30 ? `, Risk ${risk.riskScore}` : ''})`,
+      afterData: {
+        tracking_code: trackingCode,
+        district,
+        urgency_level: urgency,
+        trigger_source: triggerSource,
+        risk_score: risk.riskScore,
+        risk_flags: risk.riskFlags,
+      },
+    });
 
     return json({ request: created }, 201);
   } catch (err) {

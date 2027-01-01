@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { LocateFixed, CheckCircle2, AlertTriangle, WifiOff, MessageSquareText } from 'lucide-react';
 import { CHIANG_RAI_DISTRICTS, EMERGENCY_TYPE_LABELS } from '../types';
 import type { HelpRequest, User } from '../types';
@@ -18,6 +18,8 @@ interface HelpRequestPageProps {
 
 export function HelpRequestPage({ user, onCreated }: HelpRequestPageProps) {
   const savedProfile = getEmergencyProfile();
+  const formStartedAt = useRef(Date.now());
+  const [honeypot, setHoneypot] = useState('');
   const [reporterName, setReporterName] = useState(user?.name || savedProfile.name || '');
   const [reporterPhone, setReporterPhone] = useState(savedProfile.phone || '');
   const [emergencyType, setEmergencyType] = useState<HelpRequest['emergency_type']>('flood');
@@ -82,6 +84,8 @@ export function HelpRequestPage({ user, onCreated }: HelpRequestPageProps) {
         trigger_source: 'manual_form',
         description,
         image_url: imageUrl || null,
+        _hp: honeypot,
+        _form_started_at: formStartedAt.current,
       };
 
       const outcome = await submitFormOrQueue(payload);
@@ -195,6 +199,16 @@ export function HelpRequestPage({ user, onCreated }: HelpRequestPageProps) {
         </div>
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+          {/* Invisible anti-bot honeypot */}
+          <input
+            type="text"
+            tabIndex={-1}
+            autoComplete="off"
+            value={honeypot}
+            onChange={(e) => setHoneypot(e.target.value)}
+            aria-hidden="true"
+            className="hidden"
+          />
           <div className="grid gap-3.5 sm:grid-cols-2">
             <div>
               <label className="block text-xs font-medium text-[#2F3437]">ชื่อผู้แจ้ง *</label>

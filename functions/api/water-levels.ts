@@ -1,5 +1,8 @@
 import { getSql, json, errorJson, type Env } from '../_lib/db';
 import { getSessionUser } from '../_lib/auth';
+import { hashIp } from '../_lib/security';
+import { assessSubmissionRisk } from '../_lib/antifraud';
+import { writeAuditLog } from '../_lib/audit';
 
 const THAIWATER_WL_URL =
   'https://api-v3.thaiwater.net/api/v1/thaiwater30/public/waterlevel_load?province_code=57';
@@ -405,10 +408,29 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     }
 
     const sql = getSql(env);
+    const ipHash = await hashIp(request, env);
+    const dupRows = await sql`
+      SELECT COUNT(*)::int AS cnt
+      FROM water_reports
+      WHERE ip_hash = ${ipHash} AND created_at >= NOW() - INTERVAL '15 minutes'
+    `;
+    const risk = assessSubmissionRisk({
+      body,
+      textToScan: `${reporterName} ${location} ${waterSourceName} ${body.description || ''}`,
+      latitude: Number.isFinite(lat as number) ? lat : null,
+      longitude: Number.isFinite(lng as number) ? lng : null,
+      isAuthenticated: Boolean(user),
+      recentDuplicateCount: Number(dupRows[0]?.cnt || 0),
+    });
+    if (risk.blocked) {
+      return errorJson(risk.blockReason || 'ไม่สามารถบันทึกรายงานได้', 400);
+    }
+
     const [created] = await sql`
       INSERT INTO water_reports (
         user_id, reporter_name, district, location, water_source_type,
-        water_source_name, water_level, status, latitude, longitude, description, image_url, is_demo
+        water_source_name, water_level, status, latitude, longitude, description, image_url,
+        risk_score, risk_flags, ip_hash, is_demo
       ) VALUES (
         ${user ? user.id : null},
         ${reporterName},
@@ -422,10 +444,23 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         ${Number.isFinite(lng as number) ? lng : null},
         ${body.description ? String(body.description).trim() : null},
         ${imageUrl},
+        ${risk.riskScore},
+        ${JSON.stringify(risk.riskFlags)}::jsonb,
+        ${ipHash},
         FALSE
       )
       RETURNING *
     `;
+
+    await writeAuditLog(sql, env, request, {
+      actor: user,
+      actorNameOverride: reporterName,
+      action: 'water_report.create',
+      entityType: 'water_report',
+      entityId: Number(created.id),
+      summary: `รายงานระดับน้ำชุมชน: ${location} (${waterSourceName} ${waterLevel} ม., อ.${district})`,
+      afterData: { water_level: waterLevel, status, risk_score: risk.riskScore },
+    });
 
     return json({ report: created }, 201);
   } catch (err) {

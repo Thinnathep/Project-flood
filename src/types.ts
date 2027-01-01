@@ -38,6 +38,7 @@ export interface SafeZone {
   images?: SafeZoneImage[];
   image_count?: number;
   cover_image?: string | null;
+  dispatched_units?: number;
   is_demo?: boolean;
 }
 
@@ -73,6 +74,8 @@ export interface HelpRequest {
   trigger_source?: SosTriggerSource;
   offline_captured_at?: string | null;
   consent_given?: boolean;
+  risk_score?: number;
+  risk_flags?: string[];
   is_demo?: boolean;
   created_at: string;
   updated_at: string;
@@ -104,15 +107,26 @@ export interface DonationRequest {
 
 export interface Donation {
   id: number;
+  tracking_code?: string | null;
   donation_request_id: number | null;
   request_title?: string | null;
   donor_name: string;
   donor_phone: string;
   items_summary: string;
+  item_category?: ItemCategory;
+  perishability?: 'fresh_cooked' | 'perishable_short' | 'shelf_stable' | 'medicine' | 'non_perishable';
+  origin_scope?: 'chiang_rai' | 'domestic_th' | 'international';
+  origin_country?: string;
+  estimated_transit_days?: number;
+  expires_at?: string | null;
+  warehouse_hub?: string | null;
+  lot_code?: string | null;
   quantity: number;
   delivery_method: 'dropoff' | 'pickup' | 'shipping';
   status: 'pledged' | 'in_transit' | 'received' | 'canceled';
   note: string | null;
+  risk_score?: number;
+  risk_flags?: string[];
   is_demo?: boolean;
   created_at: string;
 }
@@ -205,6 +219,8 @@ export interface Volunteer {
   has_vehicle: boolean;
   status: 'pending' | 'approved' | 'deployed' | 'inactive';
   note: string | null;
+  risk_score?: number;
+  risk_flags?: string[];
   is_demo?: boolean;
   created_at: string;
   updated_at: string;
@@ -227,7 +243,39 @@ export interface InventoryItem {
   quantity: number;
   min_threshold: number;
   storage_location: string;
+  earliest_expiry?: string | null;
+  expiry_state?: 'expired' | 'expiring_7d' | 'expiring_30d' | 'ok' | 'no_expiry';
+  active_lot_count?: number;
+  expired_qty?: number;
+  expiring_soon_qty?: number;
   is_demo?: boolean;
+  updated_at: string;
+}
+
+export interface InventoryLot {
+  id: number;
+  lot_code: string;
+  inventory_item_id: number;
+  item_name?: string;
+  unit?: string;
+  category?: ItemCategory;
+  donation_id?: number | null;
+  donation_tracking_code?: string | null;
+  donor_name?: string | null;
+  donor_phone?: string | null;
+  warehouse_location: string;
+  origin_scope: 'chiang_rai' | 'domestic_th' | 'international';
+  origin_country: string;
+  perishability: 'fresh_cooked' | 'perishable_short' | 'shelf_stable' | 'medicine' | 'non_perishable';
+  initial_qty: number;
+  remaining_qty: number;
+  expires_at: string | null;
+  days_until_expiry?: number | null;
+  expiry_state?: 'expired' | 'expiring_7d' | 'expiring_30d' | 'ok' | 'no_expiry';
+  status: 'in_warehouse' | 'depleted' | 'expired' | 'quarantine';
+  note?: string | null;
+  is_demo?: boolean;
+  created_at: string;
   updated_at: string;
 }
 
@@ -242,9 +290,49 @@ export interface InventoryMovement {
   recipient_district: string | null;
   safe_zone_id: number | null;
   safe_zone_name?: string | null;
+  help_request_id?: number | null;
+  help_tracking_code?: string | null;
+  donation_tracking_code?: string | null;
+  lot_id?: number | null;
+  lot_code?: string | null;
+  handover_code?: string | null;
+  destination_type?: string;
   reason: string | null;
   actor_name?: string | null;
   created_at: string;
+}
+
+export interface AuditLogEntry {
+  id: number;
+  actor_id: number | null;
+  actor_name: string;
+  actor_role: string;
+  action: string;
+  entity_type: string;
+  entity_id: number | null;
+  tracking_ref: string | null;
+  summary: string;
+  before_data: Record<string, unknown> | null;
+  after_data: Record<string, unknown> | null;
+  ip_short: string | null;
+  user_agent: string | null;
+  created_at: string;
+}
+
+export interface TraceTimelineStep {
+  step: string;
+  title: string;
+  detail: string;
+  at: string;
+}
+
+export interface TraceResult {
+  kind: 'help_request' | 'donation' | 'lot' | 'dispatch';
+  code: string;
+  record: Record<string, unknown>;
+  lots?: InventoryLot[];
+  dispatches?: Record<string, unknown>[];
+  timeline: TraceTimelineStep[];
 }
 
 export interface ForumComment {
@@ -302,7 +390,13 @@ export interface SummaryStats {
   safeZones: { active_zones: number; available_slots: number };
   donations: { open_needs: number; urgent_needs: number };
   volunteers?: { total: number; active: number; boats: number };
-  inventory?: { total_items: number; low_stock: number; total_units: number };
+  inventory?: {
+    total_items: number;
+    low_stock: number;
+    total_units: number;
+    expired_lots?: number;
+    expiring_soon_lots?: number;
+  };
   water?: { danger_reports: number; warning_reports: number };
 }
 
@@ -400,6 +494,19 @@ export const WATER_STATUS_META: Record<
     badgeClass: 'bg-[#FDEBEC] text-[#9F2F2D] border-[#F6C8CB]',
     dotColor: '#B4232A',
   },
+};
+
+export const RISK_FLAG_LABELS: Record<string, string> = {
+  honeypot_triggered: 'บอทกรอกฟิลด์ล่องหน',
+  fast_bot_submit: 'ส่งฟอร์มเร็วผิดปกติ',
+  invalid_phone_pattern: 'รูปแบบเบอร์โทรน่าสงสัย',
+  spam_link_detected: 'พบลิงก์/คำต้องสงสัยสแปม',
+  repeated_characters: 'ข้อความพิมพ์ซ้ำผิดปกติ',
+  outside_chiangrai_gps: 'พิกัด GPS อยู่นอก จ.เชียงราย',
+  outside_thailand_gps: 'พิกัด GPS อยู่นอกประเทศไทย',
+  duplicate_recent_15m: 'ส่งข้อมูลซ้ำใน 15 นาที',
+  high_frequency_duplicate: 'ส่งซ้ำถี่ผิดปกติ (≥3 ครั้ง/15น.)',
+  unusually_high_quantity: 'จำนวนบริจาคสูงผิดปกติ',
 };
 
 export const VOLUNTEER_STATUS_META: Record<

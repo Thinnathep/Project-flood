@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Newspaper,
   Megaphone,
@@ -27,6 +27,7 @@ interface ForumNewsPageProps {
 export function ForumNewsPage({ user, settings, onOpenAuth }: ForumNewsPageProps) {
   const [section, setSection] = useState<'all' | 'alert' | 'news' | 'forum' | 'contact'>('all');
   const [search, setSearch] = useState('');
+  const [districtFilter, setDistrictFilter] = useState('');
   const [posts, setPosts] = useState<ForumPost[]>([]);
   const [loading, setLoading] = useState(true);
   const [expandedPostId, setExpandedPostId] = useState<number | null>(null);
@@ -44,7 +45,9 @@ export function ForumNewsPage({ user, settings, onOpenAuth }: ForumNewsPageProps
   const [posting, setPosting] = useState(false);
   const [postErr, setPostErr] = useState('');
 
-  // Contact form (Zero-Friction)
+  // Contact form (Zero-Friction + Honeypot)
+  const contactStartedAt = useRef(Date.now());
+  const [contactHoneypot, setContactHoneypot] = useState('');
   const [cName, setCName] = useState(user?.name || '');
   const [cPhone, setCPhone] = useState('');
   const [cEmail, setCEmail] = useState(user?.email || '');
@@ -58,7 +61,7 @@ export function ForumNewsPage({ user, settings, onOpenAuth }: ForumNewsPageProps
     if (section === 'contact') return;
     setLoading(true);
     try {
-      const res = await api.getForumPosts(section === 'all' ? '' : section, search);
+      const res = await api.getForumPosts(section === 'all' ? '' : section);
       setPosts(res.posts);
     } finally {
       setLoading(false);
@@ -68,6 +71,22 @@ export function ForumNewsPage({ user, settings, onOpenAuth }: ForumNewsPageProps
   useEffect(() => {
     loadPosts();
   }, [section]);
+
+  const filteredPosts = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return posts.filter((p) => {
+      if (districtFilter && p.district !== districtFilter) return false;
+      if (q) {
+        return (
+          p.title.toLowerCase().includes(q) ||
+          p.content.toLowerCase().includes(q) ||
+          p.author_name.toLowerCase().includes(q) ||
+          (p.district || '').toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [posts, search, districtFilter]);
 
   async function handleToggleExpand(postId: number) {
     if (expandedPostId === postId) {
@@ -168,10 +187,13 @@ export function ForumNewsPage({ user, settings, onOpenAuth }: ForumNewsPageProps
         email: cEmail,
         subject: cSubject,
         message: cMessage,
+        _hp: contactHoneypot,
+        _form_started_at: contactStartedAt.current,
       });
       setCDone(true);
       setCSubject('');
       setCMessage('');
+      contactStartedAt.current = Date.now();
     } catch (err) {
       setCErr(err instanceof Error ? err.message : 'ส่งข้อความไม่สำเร็จ');
     } finally {
@@ -181,30 +203,31 @@ export function ForumNewsPage({ user, settings, onOpenAuth }: ForumNewsPageProps
 
   const typeBadge = (t: ForumPost['post_type']) => {
     if (t === 'alert')
-      return { label: 'ประกาศเตือนภัย', cls: 'bg-rose-100 text-rose-800 border-rose-200' };
+      return { label: 'ประกาศเตือนภัย', cls: 'bg-[#FDEBEC] text-[#9F2F2D] border-[#F6C8CB]' };
     if (t === 'news')
-      return { label: 'ข่าวสารศูนย์ฯ', cls: 'bg-sky-100 text-sky-800 border-sky-200' };
-    return { label: 'ฟอรั่มชุมชน', cls: 'bg-slate-100 text-slate-700 border-slate-200' };
+      return { label: 'ข่าวสารศูนย์ฯ', cls: 'bg-[#E1F3FE] text-[#1F6C9F] border-[#BDE0F8]' };
+    return { label: 'ฟอรั่มชุมชน', cls: 'bg-[#F3F2EE] text-[#2F3437] border-[#EAEAEA]' };
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="flex items-center gap-2 text-2xl font-extrabold text-slate-900">
-            <Newspaper className="h-6 w-6 text-sky-600" />
+          <h1 className="flex items-center gap-2 text-xl font-bold text-[#1A1A1A] sm:text-2xl">
+            <Newspaper className="h-5 w-5" />
             ข่าวสาร ประกาศเตือนภัย & ฟอรั่มชุมชนเชียงราย
           </h1>
-          <p className="mt-1 text-xs text-slate-500">
+          <p className="mt-1 text-xs text-[#6B6B68]">
             ติดตามประกาศจากศูนย์บัญชาการ แชร์สภาพถนน/น้ำท่วมในชุมชน หรือส่งข้อความติดต่อศูนย์ได้ทันที
           </p>
         </div>
 
         {section !== 'contact' && (
           <button
+            type="button"
             onClick={() => (user ? setShowCreate((v) => !v) : onOpenAuth())}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-4 py-2 text-xs font-bold text-white hover:bg-sky-700"
+            className="pf-btn-primary inline-flex min-h-[40px] items-center gap-1.5 px-4 py-2 text-xs font-semibold"
           >
             <PlusCircle className="h-4 w-4" />
             {user ? 'เขียนโพสต์ / ประกาศใหม่' : 'เข้าสู่ระบบเพื่อโพสต์'}
@@ -212,8 +235,8 @@ export function ForumNewsPage({ user, settings, onOpenAuth }: ForumNewsPageProps
         )}
       </div>
 
-      {/* Tabs + Search */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* Filter Chips + Instant Search + District Filter */}
+      <div className="pf-card space-y-3 p-3.5">
         <div className="flex flex-wrap gap-1.5">
           {[
             { id: 'all', label: 'ทั้งหมด' },
@@ -224,12 +247,9 @@ export function ForumNewsPage({ user, settings, onOpenAuth }: ForumNewsPageProps
           ].map((t) => (
             <button
               key={t.id}
+              type="button"
               onClick={() => setSection(t.id as typeof section)}
-              className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
-                section === t.id
-                  ? 'bg-slate-900 text-white'
-                  : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-              }`}
+              className={`pf-chip ${section === t.id ? 'pf-chip-active' : ''}`}
             >
               {t.label}
             </button>
@@ -237,46 +257,51 @@ export function ForumNewsPage({ user, settings, onOpenAuth }: ForumNewsPageProps
         </div>
 
         {section !== 'contact' && (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              loadPosts();
-            }}
-            className="flex gap-1.5"
-          >
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-slate-400" />
+          <div className="grid gap-2 sm:grid-cols-3">
+            <div className="relative sm:col-span-2">
+              <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-[#6B6B68]" />
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="ค้นหาข่าวหรือกระทู้..."
-                className="rounded-xl border border-slate-300 bg-white py-1.5 pl-8 pr-3 text-xs"
+                placeholder="ค้นหาหัวข้อ เนื้อหา หรือชื่อผู้โพสต์..."
+                className="min-h-[40px] w-full rounded-md border border-[#EAEAEA] bg-white py-2 pl-9 pr-3 text-xs focus:border-[#1A1A1A] focus:outline-none"
               />
             </div>
-            <button
-              type="submit"
-              className="rounded-xl bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-200"
+            <select
+              value={districtFilter}
+              onChange={(e) => setDistrictFilter(e.target.value)}
+              className="min-h-[40px] rounded-md border border-[#EAEAEA] bg-white px-3 py-2 text-xs"
             >
-              ค้นหา
-            </button>
-          </form>
+              <option value="">ทุกอำเภอ</option>
+              {CHIANG_RAI_DISTRICTS.map((d) => (
+                <option key={d} value={d}>อ.{d}</option>
+              ))}
+            </select>
+          </div>
         )}
       </div>
 
       {/* Contact Section */}
       {section === 'contact' ? (
         <div className="grid gap-6 lg:grid-cols-5">
-          <form
-            onSubmit={handleSendContact}
-            className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-3"
-          >
-            <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
-              <Mail className="h-5 w-5 text-sky-600" />
+          <form onSubmit={handleSendContact} className="pf-card space-y-4 p-5 lg:col-span-3">
+            <h2 className="flex items-center gap-2 text-base font-bold text-[#1A1A1A]">
+              <Mail className="h-4 w-4" />
               ส่งข้อความถึงศูนย์บัญชาการ / แจ้งเบาะแส (ไม่ต้อง Login)
             </h2>
 
+            <input
+              type="text"
+              tabIndex={-1}
+              autoComplete="off"
+              value={contactHoneypot}
+              onChange={(e) => setContactHoneypot(e.target.value)}
+              aria-hidden="true"
+              className="hidden"
+            />
+
             {cDone && (
-              <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">
+              <div className="pf-animate-page flex items-center gap-2 rounded-lg border border-[#CDE0CA] bg-[#EDF3EC] px-4 py-3 text-xs font-semibold text-[#346538]">
                 <CheckCircle2 className="h-4 w-4" /> ส่งข้อความเรียบร้อยแล้ว เจ้าหน้าที่จะตรวจสอบและดำเนินการโดยเร็วครับ
               </div>
             )}
@@ -287,20 +312,20 @@ export function ForumNewsPage({ user, settings, onOpenAuth }: ForumNewsPageProps
                 value={cName}
                 onChange={(e) => setCName(e.target.value)}
                 placeholder="ชื่อผู้ติดต่อ *"
-                className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                className="rounded-md border border-[#EAEAEA] px-3 py-2 text-sm"
               />
               <input
                 value={cPhone}
                 onChange={(e) => setCPhone(e.target.value)}
                 placeholder="เบอร์โทรกลับ"
-                className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                className="rounded-md border border-[#EAEAEA] px-3 py-2 text-sm"
               />
               <input
                 type="email"
                 value={cEmail}
                 onChange={(e) => setCEmail(e.target.value)}
                 placeholder="อีเมล (ถ้ามี)"
-                className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                className="rounded-md border border-[#EAEAEA] px-3 py-2 text-sm"
               />
             </div>
 
@@ -309,7 +334,7 @@ export function ForumNewsPage({ user, settings, onOpenAuth }: ForumNewsPageProps
               value={cSubject}
               onChange={(e) => setCSubject(e.target.value)}
               placeholder="หัวข้อ เช่น แจ้งจุดถนนขาด / เสนอพื้นที่ตั้งศูนย์พักพิง / สอบถามการบริจาค *"
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              className="w-full rounded-md border border-[#EAEAEA] px-3 py-2 text-sm"
             />
 
             <textarea
@@ -318,15 +343,15 @@ export function ForumNewsPage({ user, settings, onOpenAuth }: ForumNewsPageProps
               value={cMessage}
               onChange={(e) => setCMessage(e.target.value)}
               placeholder="รายละเอียดข้อความ..."
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              className="w-full rounded-md border border-[#EAEAEA] px-3 py-2 text-sm"
             />
 
-            {cErr && <p className="text-xs text-rose-600">{cErr}</p>}
+            {cErr && <div className="rounded-md bg-[#FDEBEC] px-3 py-2 text-xs text-[#9F2F2D]">{cErr}</div>}
 
             <button
               type="submit"
               disabled={cSending}
-              className="inline-flex items-center gap-2 rounded-xl bg-sky-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-sky-700 disabled:opacity-50"
+              className="pf-btn-primary inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold disabled:opacity-50"
             >
               <Send className="h-4 w-4" />
               {cSending ? 'กำลังส่ง...' : 'ส่งข้อความถึงศูนย์'}
@@ -334,14 +359,14 @@ export function ForumNewsPage({ user, settings, onOpenAuth }: ForumNewsPageProps
           </form>
 
           <div className="space-y-4 lg:col-span-2">
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-              <h3 className="text-sm font-bold text-slate-900">สายด่วนฉุกเฉิน จ.เชียงราย</h3>
-              <p className="mt-2 text-xs leading-relaxed text-slate-700">
+            <div className="pf-card p-5">
+              <h3 className="text-sm font-bold text-[#1A1A1A]">สายด่วนฉุกเฉิน จ.เชียงราย</h3>
+              <p className="mt-2 font-mono text-xs leading-relaxed text-[#2F3437]">
                 {settings?.hotline_numbers ||
                   'ปภ.เชียงราย 053-177-318 • สายด่วนนิรภัย 1784 • การแพทย์ฉุกเฉิน 1669'}
               </p>
-              <h3 className="mt-4 text-sm font-bold text-slate-900">ที่อยู่ศูนย์กลางรับบริจาค</h3>
-              <p className="mt-1 text-xs leading-relaxed text-slate-600">
+              <h3 className="mt-4 text-sm font-bold text-[#1A1A1A]">ที่อยู่ศูนย์กลางรับบริจาค</h3>
+              <p className="mt-1 text-xs leading-relaxed text-[#6B6B68]">
                 {settings?.donation_center_address ||
                   'ศูนย์บัญชาการรับบริจาค ศาลากลางจังหวัดเชียงราย'}
               </p>
@@ -352,23 +377,20 @@ export function ForumNewsPage({ user, settings, onOpenAuth }: ForumNewsPageProps
         <>
           {/* Create Post Form */}
           {showCreate && user && (
-            <form
-              onSubmit={handleCreatePost}
-              className="space-y-3 rounded-2xl border border-sky-200 bg-white p-5 shadow-sm"
-            >
-              <h2 className="text-base font-bold text-slate-900">สร้างโพสต์ใหม่</h2>
+            <form onSubmit={handleCreatePost} className="pf-card pf-animate-page space-y-3 p-5">
+              <h2 className="text-base font-bold text-[#1A1A1A]">สร้างโพสต์ใหม่</h2>
               <div className="grid gap-3 sm:grid-cols-3">
                 <input
                   required
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder="หัวข้อโพสต์หรือประกาศ *"
-                  className="rounded-xl border border-slate-300 px-3 py-2 text-sm sm:col-span-2"
+                  className="rounded-md border border-[#EAEAEA] px-3 py-2 text-sm sm:col-span-2"
                 />
                 <select
                   value={district}
                   onChange={(e) => setDistrict(e.target.value)}
-                  className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  className="rounded-md border border-[#EAEAEA] bg-white px-3 py-2 text-sm"
                 >
                   <option value="">ทั้งจังหวัดเชียงราย</option>
                   {CHIANG_RAI_DISTRICTS.map((d) => (
@@ -382,13 +404,13 @@ export function ForumNewsPage({ user, settings, onOpenAuth }: ForumNewsPageProps
                   <select
                     value={postType}
                     onChange={(e) => setPostType(e.target.value as 'forum' | 'news' | 'alert')}
-                    className="rounded-xl border border-slate-300 px-3 py-1.5"
+                    className="rounded-md border border-[#EAEAEA] bg-white px-3 py-1.5"
                   >
                     <option value="alert">ประกาศเตือนภัย (Alert)</option>
                     <option value="news">ข่าวสารศูนย์ฯ (News)</option>
                     <option value="forum">ฟอรั่มชุมชน (Forum)</option>
                   </select>
-                  <label className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
+                  <label className="inline-flex items-center gap-1.5 font-medium text-[#2F3437]">
                     <input
                       type="checkbox"
                       checked={isPinned}
@@ -405,25 +427,25 @@ export function ForumNewsPage({ user, settings, onOpenAuth }: ForumNewsPageProps
                 value={content}
                 onChange={(e) => setContent(e.target.value)}
                 placeholder="รายละเอียดข่าวสาร เส้นทาง หรือข้อมูลที่เป็นประโยชน์..."
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                className="w-full rounded-md border border-[#EAEAEA] px-3 py-2 text-sm"
               />
 
               <ImagePicker value={imageUrl} onChange={setImageUrl} label="แนบภาพประกอบโพสต์ (ไม่บังคับ)" />
 
-              {postErr && <p className="text-xs text-rose-600">{postErr}</p>}
+              {postErr && <p className="text-xs text-[#9F2F2D]">{postErr}</p>}
 
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setShowCreate(false)}
-                  className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold"
+                  className="pf-btn-secondary px-4 py-2 text-xs font-medium"
                 >
                   ยกเลิก
                 </button>
                 <button
                   type="submit"
                   disabled={posting}
-                  className="rounded-xl bg-sky-600 px-5 py-2 text-xs font-bold text-white hover:bg-sky-700"
+                  className="pf-btn-primary px-5 py-2 text-xs font-semibold"
                 >
                   {posting ? 'กำลังโพสต์...' : 'เผยแพร่'}
                 </button>
@@ -433,16 +455,17 @@ export function ForumNewsPage({ user, settings, onOpenAuth }: ForumNewsPageProps
 
           {/* Posts Feed */}
           {loading ? (
-            <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
-              กำลังโหลดข้อมูล...
+            <div className="space-y-3">
+              <div className="pf-skeleton h-32 w-full" />
+              <div className="pf-skeleton h-32 w-full" />
             </div>
-          ) : posts.length === 0 ? (
-            <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
-              ยังไม่มีข่าวสารหรือกระทู้ในหมวดนี้
+          ) : filteredPosts.length === 0 ? (
+            <div className="pf-card p-8 text-center text-sm text-[#6B6B68]">
+              ไม่พบข่าวสารหรือกระทู้ที่ตรงกับเงื่อนไข
             </div>
           ) : (
             <div className="space-y-4">
-              {posts.map((post) => {
+              {filteredPosts.map((post) => {
                 const badge = typeBadge(post.post_type);
                 const isExpanded = expandedPostId === post.id;
                 const comments = commentsByPost[post.id] || [];
@@ -451,14 +474,12 @@ export function ForumNewsPage({ user, settings, onOpenAuth }: ForumNewsPageProps
                 return (
                   <article
                     key={post.id}
-                    className={`rounded-2xl border bg-white p-5 shadow-xs ${
-                      post.is_pinned ? 'border-amber-300 ring-1 ring-amber-200' : 'border-slate-200'
-                    }`}
+                    className={`pf-card p-5 ${post.is_pinned ? 'border-[#1A1A1A]' : ''}`}
                   >
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
                         {post.is_pinned && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#FBF3DB] px-2 py-0.5 text-[11px] font-semibold text-[#956400]">
                             <Pin className="h-3 w-3" /> ปักหมุด
                           </span>
                         )}
@@ -468,16 +489,17 @@ export function ForumNewsPage({ user, settings, onOpenAuth }: ForumNewsPageProps
                         </span>
                         <DemoBadge show={post.is_demo} />
                         {post.district && (
-                          <span className="text-xs text-slate-500">อ.{post.district}</span>
+                          <span className="text-xs text-[#6B6B68]">อ.{post.district}</span>
                         )}
                       </div>
 
-                      <div className="flex items-center gap-1.5 text-xs text-slate-400">
+                      <div className="flex items-center gap-1.5 text-xs text-[#6B6B68]">
                         <span>{new Date(post.created_at).toLocaleString('th-TH')}</span>
                         {user?.role === 'admin' && (
                           <button
+                            type="button"
                             onClick={() => handlePin(post.id)}
-                            className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
+                            className="rounded-md p-1.5 hover:bg-[#F7F6F3]"
                             title="ปักหมุด/เลิกปักหมุด"
                           >
                             <Pin className="h-3.5 w-3.5" />
@@ -485,8 +507,9 @@ export function ForumNewsPage({ user, settings, onOpenAuth }: ForumNewsPageProps
                         )}
                         {canDelete && (
                           <button
+                            type="button"
                             onClick={() => handleDeletePost(post.id)}
-                            className="rounded-lg p-1 text-rose-500 hover:bg-rose-50"
+                            className="rounded-md p-1.5 text-[#9F2F2D] hover:bg-[#FDEBEC]"
                             title="ลบโพสต์"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
@@ -495,9 +518,9 @@ export function ForumNewsPage({ user, settings, onOpenAuth }: ForumNewsPageProps
                       </div>
                     </div>
 
-                    <h3 className="mt-2 text-lg font-bold text-slate-900">{post.title}</h3>
-                    <div className="text-xs text-slate-500">โดย {post.author_name}</div>
-                    <p className="mt-2.5 whitespace-pre-line text-sm leading-relaxed text-slate-700">
+                    <h3 className="mt-2 text-base font-bold text-[#1A1A1A] sm:text-lg">{post.title}</h3>
+                    <div className="text-xs text-[#6B6B68]">โดย {post.author_name}</div>
+                    <p className="mt-2.5 whitespace-pre-line text-sm leading-relaxed text-[#2F3437]">
                       {post.content}
                     </p>
 
@@ -505,24 +528,27 @@ export function ForumNewsPage({ user, settings, onOpenAuth }: ForumNewsPageProps
                       <img
                         src={post.image_url}
                         alt={post.title}
-                        className="mt-3 max-h-72 w-full rounded-2xl object-cover"
+                        loading="lazy"
+                        className="mt-3 max-h-72 w-full rounded-xl object-cover"
                       />
                     )}
 
-                    <div className="mt-4 flex items-center gap-4 border-t border-slate-100 pt-3 text-xs">
+                    <div className="mt-4 flex items-center gap-4 border-t border-[#EAEAEA] pt-3 text-xs">
                       <button
+                        type="button"
                         onClick={() => handleLike(post.id)}
-                        className={`inline-flex items-center gap-1.5 font-semibold ${
-                          post.liked_by_me ? 'text-rose-600' : 'text-slate-600 hover:text-rose-600'
+                        className={`inline-flex items-center gap-1.5 font-medium ${
+                          post.liked_by_me ? 'text-[#B4232A]' : 'text-[#6B6B68] hover:text-[#1A1A1A]'
                         }`}
                       >
-                        <Heart className={`h-4 w-4 ${post.liked_by_me ? 'fill-rose-600' : ''}`} />
+                        <Heart className={`h-4 w-4 ${post.liked_by_me ? 'fill-[#B4232A]' : ''}`} />
                         ถูกใจ ({post.likes_count})
                       </button>
 
                       <button
+                        type="button"
                         onClick={() => handleToggleExpand(post.id)}
-                        className="inline-flex items-center gap-1.5 font-semibold text-slate-600 hover:text-sky-600"
+                        className="inline-flex items-center gap-1.5 font-medium text-[#6B6B68] hover:text-[#1A1A1A]"
                       >
                         <MessageSquare className="h-4 w-4" />
                         ความคิดเห็น ({post.comments_count})
@@ -530,17 +556,17 @@ export function ForumNewsPage({ user, settings, onOpenAuth }: ForumNewsPageProps
                     </div>
 
                     {isExpanded && (
-                      <div className="mt-3 space-y-3 rounded-2xl bg-slate-50 p-4">
+                      <div className="pf-animate-page mt-3 space-y-3 rounded-xl border border-[#EAEAEA] bg-[#FBFBFA] p-4">
                         {comments.length === 0 ? (
-                          <p className="text-xs text-slate-500">ยังไม่มีความคิดเห็น</p>
+                          <p className="text-xs text-[#6B6B68]">ยังไม่มีความคิดเห็น</p>
                         ) : (
                           comments.map((c) => (
-                            <div key={c.id} className="rounded-xl bg-white p-3 text-xs shadow-2xs">
-                              <div className="flex justify-between text-slate-500">
-                                <strong className="text-slate-800">{c.author_name}</strong>
+                            <div key={c.id} className="rounded-lg border border-[#EAEAEA] bg-white p-3 text-xs">
+                              <div className="flex justify-between text-[#6B6B68]">
+                                <strong className="text-[#1A1A1A]">{c.author_name}</strong>
                                 <span>{new Date(c.created_at).toLocaleString('th-TH')}</span>
                               </div>
-                              <p className="mt-1 text-slate-700">{c.content}</p>
+                              <p className="mt-1 text-[#2F3437]">{c.content}</p>
                             </div>
                           ))
                         )}
@@ -552,11 +578,11 @@ export function ForumNewsPage({ user, settings, onOpenAuth }: ForumNewsPageProps
                             placeholder={
                               user ? 'เขียนความคิดเห็นหรืออัปเดตสถานการณ์...' : 'เข้าสู่ระบบเพื่อแสดงความคิดเห็น'
                             }
-                            className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                            className="flex-1 rounded-md border border-[#EAEAEA] bg-white px-3 py-2 text-xs"
                           />
                           <button
                             type="submit"
-                            className="inline-flex items-center gap-1 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-700"
+                            className="pf-btn-primary inline-flex items-center gap-1 px-3.5 py-2 text-xs font-semibold"
                           >
                             <Send className="h-3.5 w-3.5" /> ส่ง
                           </button>

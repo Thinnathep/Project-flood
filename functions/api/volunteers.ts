@@ -1,45 +1,54 @@
 import { getSql, json, errorJson, type Env } from '../_lib/db';
 import { getSessionUser } from '../_lib/auth';
+import { hashIp } from '../_lib/security';
+import { assessSubmissionRisk } from '../_lib/antifraud';
+import { writeAuditLog } from '../_lib/audit';
+import { withEdgeCache } from '../_lib/cache';
 
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
-  try {
-    const user = await getSessionUser(request, env);
-    const sql = getSql(env);
+  const user = await getSessionUser(request, env);
 
-    const [stats] = await sql`
-      SELECT
-        COUNT(*)::int AS total,
-        COUNT(*) FILTER (WHERE status IN ('approved', 'deployed'))::int AS active,
-        COUNT(*) FILTER (WHERE status = 'deployed')::int AS deployed,
-        COUNT(*) FILTER (WHERE has_boat = TRUE AND status IN ('approved', 'deployed'))::int AS boats,
-        COUNT(*) FILTER (WHERE has_vehicle = TRUE AND status IN ('approved', 'deployed'))::int AS vehicles
-      FROM volunteers
-    `;
-
-    const byDistrict = await sql`
-      SELECT district, COUNT(*)::int AS count
-      FROM volunteers
-      WHERE status IN ('approved', 'deployed', 'pending')
-      GROUP BY district
-      ORDER BY count DESC, district ASC
-    `;
-
-    if (user?.role === 'admin') {
-      const volunteers = await sql`
-        SELECT *
+  const handler = async () => {
+    try {
+      const sql = getSql(env);
+      const [stats] = await sql`
+        SELECT
+          COUNT(*)::int AS total,
+          COUNT(*) FILTER (WHERE status IN ('approved', 'deployed'))::int AS active,
+          COUNT(*) FILTER (WHERE status = 'deployed')::int AS deployed,
+          COUNT(*) FILTER (WHERE has_boat = TRUE AND status IN ('approved', 'deployed'))::int AS boats,
+          COUNT(*) FILTER (WHERE has_vehicle = TRUE AND status IN ('approved', 'deployed'))::int AS vehicles
         FROM volunteers
-        ORDER BY
-          CASE status WHEN 'pending' THEN 1 WHEN 'deployed' THEN 2 WHEN 'approved' THEN 3 ELSE 4 END,
-          created_at DESC
-        LIMIT 200
       `;
-      return json({ summary: { ...stats, byDistrict }, volunteers });
-    }
 
-    return json({ summary: { ...stats, byDistrict } });
-  } catch (err) {
-    return errorJson(err instanceof Error ? err.message : 'Failed to load volunteers', 500);
-  }
+      const byDistrict = await sql`
+        SELECT district, COUNT(*)::int AS count
+        FROM volunteers
+        WHERE status IN ('approved', 'deployed', 'pending')
+        GROUP BY district
+        ORDER BY count DESC, district ASC
+      `;
+
+      if (user?.role === 'admin') {
+        const volunteers = await sql`
+          SELECT *
+          FROM volunteers
+          ORDER BY
+            CASE status WHEN 'pending' THEN 1 WHEN 'deployed' THEN 2 WHEN 'approved' THEN 3 ELSE 4 END,
+            created_at DESC
+          LIMIT 250
+        `;
+        return json({ summary: { ...stats, byDistrict }, volunteers });
+      }
+
+      return json({ summary: { ...stats, byDistrict } });
+    } catch (err) {
+      return errorJson(err instanceof Error ? err.message : 'Failed to load volunteers', 500);
+    }
+  };
+
+  if (user?.role === 'admin') return handler();
+  return withEdgeCache(request, 25, 60, handler);
 };
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
@@ -62,10 +71,40 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     }
 
     const sql = getSql(env);
+    const ipHash = await hashIp(request, env);
+
+    // Block exact duplicate phone registration within 24h to prevent spam
+    const dupPhone = await sql`
+      SELECT COUNT(*)::int AS cnt
+      FROM volunteers
+      WHERE phone = ${phone} AND created_at >= NOW() - INTERVAL '24 hours'
+    `;
+    if (Number(dupPhone[0]?.cnt || 0) > 0) {
+      return errorJson('เบอร์โทรศัพท์นี้ลงทะเบียนอาสาสมัครไว้แล้วใน 24 ชั่วโมงที่ผ่านมา', 409);
+    }
+
+    const dupIp = await sql`
+      SELECT COUNT(*)::int AS cnt
+      FROM volunteers
+      WHERE ip_hash = ${ipHash} AND created_at >= NOW() - INTERVAL '15 minutes'
+    `;
+
+    const risk = assessSubmissionRisk({
+      body,
+      phone,
+      textToScan: `${fullName} ${skills} ${note || ''}`,
+      isAuthenticated: Boolean(user),
+      recentDuplicateCount: Number(dupIp[0]?.cnt || 0),
+    });
+
+    if (risk.blocked) {
+      return errorJson(risk.blockReason || 'ไม่สามารถลงทะเบียนได้', 400);
+    }
+
     const [created] = await sql`
       INSERT INTO volunteers (
         user_id, full_name, phone, email, district, skills, availability,
-        has_boat, has_vehicle, note
+        has_boat, has_vehicle, note, risk_score, risk_flags, ip_hash, is_demo
       ) VALUES (
         ${user ? user.id : null},
         ${fullName},
@@ -76,10 +115,24 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         ${availability},
         ${hasBoat},
         ${hasVehicle},
-        ${note}
+        ${note},
+        ${risk.riskScore},
+        ${JSON.stringify(risk.riskFlags)}::jsonb,
+        ${ipHash},
+        FALSE
       )
       RETURNING *
     `;
+
+    await writeAuditLog(sql, env, request, {
+      actor: user,
+      actorNameOverride: fullName,
+      action: 'volunteer.register',
+      entityType: 'volunteer',
+      entityId: Number(created.id),
+      summary: `สมัครอาสาสมัคร: ${fullName} อ.${district} (${skills.slice(0, 60)})`,
+      afterData: { district, has_boat: hasBoat, has_vehicle: hasVehicle, risk_score: risk.riskScore },
+    });
 
     return json({ volunteer: created }, 201);
   } catch (err) {
@@ -106,6 +159,9 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env }) => {
     }
 
     const sql = getSql(env);
+    const existing = await sql`SELECT full_name, status FROM volunteers WHERE id = ${id} LIMIT 1`;
+    if (existing.length === 0) return errorJson('ไม่พบข้อมูลอาสาสมัคร', 404);
+
     const [updated] = await sql`
       UPDATE volunteers
       SET
@@ -115,7 +171,17 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env }) => {
       WHERE id = ${id}
       RETURNING *
     `;
-    if (!updated) return errorJson('ไม่พบข้อมูลอาสาสมัคร', 404);
+
+    await writeAuditLog(sql, env, request, {
+      actor: user,
+      action: 'volunteer.status_change',
+      entityType: 'volunteer',
+      entityId: id,
+      summary: `ปรับสถานะอาสา ${existing[0].full_name}: ${existing[0].status} -> ${updated.status}`,
+      beforeData: { status: existing[0].status },
+      afterData: { status: updated.status },
+    });
+
     return json({ volunteer: updated });
   } catch (err) {
     return errorJson(err instanceof Error ? err.message : 'Failed to update volunteer', 500);

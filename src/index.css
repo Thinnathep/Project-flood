@@ -209,6 +209,46 @@ a:focus-visible {
   animation: pf-drawer-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+.pf-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  border-radius: 9999px;
+  border: 1px solid var(--border-hairline);
+  background-color: var(--surface-card);
+  color: var(--ink-body);
+  padding: 0.375rem 0.75rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+
+.pf-chip:hover {
+  background-color: var(--surface-canvas);
+  border-color: #D4D3CE;
+}
+
+.pf-chip:active {
+  transform: scale(0.97);
+}
+
+.pf-chip-active {
+  border-color: var(--ink-primary);
+  background-color: var(--ink-primary);
+  color: var(--pf-white);
+}
+
+.pf-chip-active:hover {
+  background-color: #333333;
+  border-color: #333333;
+}
+
+.pf-skeleton {
+  background-color: var(--pf-bone-200);
+  border-radius: 8px;
+  animation: pf-fade-in 180ms ease-out both;
+}
+
 .leaflet-container {
   font-family: var(--font-sans);
   z-index: 1;

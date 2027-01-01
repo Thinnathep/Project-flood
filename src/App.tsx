@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { api } from './lib/api';
 import { fetchThaiWaterDirectFallback } from './lib/thaiwaterClient';
+import { subscribeRequestQueue } from './lib/requestQueue';
 import type {
   DonationRequest,
   ForumPost,
   HelpRequest,
   InventoryItem,
+  InventoryLot,
   InventoryMovement,
   LiveRainSummary,
   LiveWaterStation,
@@ -22,14 +24,31 @@ import { AuthModal } from './components/AuthModal';
 import { ConsentBanner } from './components/ConsentBanner';
 import { EmergencySosWidget } from './components/EmergencySosWidget';
 import { HomePage } from './pages/HomePage';
-import { SafeZonesPage } from './pages/SafeZonesPage';
-import { HelpRequestPage } from './pages/HelpRequestPage';
-import { DonationsPage } from './pages/DonationsPage';
-import { WaterLevelsPage } from './pages/WaterLevelsPage';
-import { VolunteersPage } from './pages/VolunteersPage';
-import { ForumNewsPage } from './pages/ForumNewsPage';
-import { AccountPage } from './pages/AccountPage';
-import { AdminShell } from './pages/AdminShell';
+
+const SafeZonesPage = lazy(() =>
+  import('./pages/SafeZonesPage').then((m) => ({ default: m.SafeZonesPage }))
+);
+const HelpRequestPage = lazy(() =>
+  import('./pages/HelpRequestPage').then((m) => ({ default: m.HelpRequestPage }))
+);
+const DonationsPage = lazy(() =>
+  import('./pages/DonationsPage').then((m) => ({ default: m.DonationsPage }))
+);
+const WaterLevelsPage = lazy(() =>
+  import('./pages/WaterLevelsPage').then((m) => ({ default: m.WaterLevelsPage }))
+);
+const VolunteersPage = lazy(() =>
+  import('./pages/VolunteersPage').then((m) => ({ default: m.VolunteersPage }))
+);
+const ForumNewsPage = lazy(() =>
+  import('./pages/ForumNewsPage').then((m) => ({ default: m.ForumNewsPage }))
+);
+const AccountPage = lazy(() =>
+  import('./pages/AccountPage').then((m) => ({ default: m.AccountPage }))
+);
+const AdminShell = lazy(() =>
+  import('./pages/AdminShell').then((m) => ({ default: m.AdminShell }))
+);
 
 const TAB_TO_PATH: Record<NavTab, string> = {
   home: '/',
@@ -51,6 +70,19 @@ function parseRoute(pathname: string): { isAdmin: boolean; tab: NavTab } {
   return { isAdmin: false, tab: match ? match[0] : 'home' };
 }
 
+function PageFallback() {
+  return (
+    <div className="space-y-4 py-4">
+      <div className="pf-skeleton h-8 w-56" />
+      <div className="pf-skeleton h-40 w-full" />
+      <div className="grid gap-4 md:grid-cols-2">
+        <div className="pf-skeleton h-32 w-full" />
+        <div className="pf-skeleton h-32 w-full" />
+      </div>
+    </div>
+  );
+}
+
 export function App() {
   const initial = parseRoute(typeof window !== 'undefined' ? window.location.pathname : '/');
   const [isAdminRoute, setIsAdminRoute] = useState(initial.isAdmin);
@@ -58,6 +90,7 @@ export function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authOpen, setAuthOpen] = useState(false);
   const [sosSettingsOpen, setSosSettingsOpen] = useState(false);
+  const [queueNotice, setQueueNotice] = useState('');
 
   const [summary, setSummary] = useState<SummaryStats | null>(null);
   const [settings, setSettings] = useState<SiteSettings | null>(null);
@@ -72,9 +105,14 @@ export function App() {
   const [waterFetchedAt, setWaterFetchedAt] = useState('');
   const [volunteerSummary, setVolunteerSummary] = useState<VolunteerSummary | null>(null);
   const [inventoryItems, setInventoryItems] = useState<InventoryItem[]>([]);
+  const [inventoryLots, setInventoryLots] = useState<InventoryLot[]>([]);
   const [inventoryMovements, setInventoryMovements] = useState<InventoryMovement[]>([]);
   const [latestPosts, setLatestPosts] = useState<ForumPost[]>([]);
   const [loadError, setLoadError] = useState('');
+
+  useEffect(() => {
+    return subscribeRequestQueue((s) => setQueueNotice(s.message));
+  }, []);
 
   const navigateToTab = useCallback((tab: NavTab) => {
     const path = TAB_TO_PATH[tab];
@@ -114,7 +152,7 @@ export function App() {
           api.getSafeZones(),
           api.getHelpRequests(),
           api.getDonationRequests(),
-          api.getInventory().catch(() => ({ items: [], movements: [] })),
+          api.getInventory().catch(() => ({ items: [], lots: [], movements: [] })),
           api.getVolunteers().catch(() => ({ summary: null })),
           api.getForumPosts().catch(() => ({ posts: [] })),
         ]);
@@ -125,6 +163,7 @@ export function App() {
       setHelpRequests(helpRes.requests || []);
       setDonationRequests(donRes.donationRequests);
       setInventoryItems(invRes.items || []);
+      setInventoryLots(invRes.lots || []);
       setInventoryMovements(invRes.movements || []);
       if (volRes.summary) setVolunteerSummary(volRes.summary);
       setLatestPosts(postRes.posts || []);
@@ -152,7 +191,6 @@ export function App() {
       // keep existing state when offline or proxy temporarily fails
     }
 
-    // Automatic browser CORS fallback if Cloudflare edge IP is blocked by ThaiWater WAF
     if (stations.length === 0 || !rain) {
       const direct = await fetchThaiWaterDirectFallback({
         needStations: stations.length === 0,
@@ -188,21 +226,24 @@ export function App() {
   // Dedicated Full-Screen Admin Backoffice (/admin)
   if (isAdminRoute) {
     return (
-      <AdminShell
-        user={user}
-        safeZones={safeZones}
-        helpRequests={helpRequests}
-        inventoryItems={inventoryItems}
-        inventoryMovements={inventoryMovements}
-        settings={settings}
-        onAuthenticated={(u) => {
-          setUser(u);
-          refreshData();
-        }}
-        onLogout={handleLogout}
-        onRefreshAll={refreshData}
-        onExitAdmin={() => navigateToTab('home')}
-      />
+      <Suspense fallback={<div className="min-h-screen bg-[#F7F6F3] p-6"><PageFallback /></div>}>
+        <AdminShell
+          user={user}
+          safeZones={safeZones}
+          helpRequests={helpRequests}
+          inventoryItems={inventoryItems}
+          inventoryLots={inventoryLots}
+          inventoryMovements={inventoryMovements}
+          settings={settings}
+          onAuthenticated={(u) => {
+            setUser(u);
+            refreshData();
+          }}
+          onLogout={handleLogout}
+          onRefreshAll={refreshData}
+          onExitAdmin={() => navigateToTab('home')}
+        />
+      </Suspense>
     );
   }
 
@@ -218,6 +259,12 @@ export function App() {
         onOpenSosSettings={() => setSosSettingsOpen(true)}
       />
 
+      {queueNotice && (
+        <div className="pf-animate-page sticky top-14 z-30 border-b border-[#EEDFA8] bg-[#FBF3DB] px-4 py-2 text-center text-xs font-medium text-[#956400]">
+          {queueNotice}
+        </div>
+      )}
+
       <main className="mx-auto max-w-6xl px-4 py-6 sm:py-8">
         {loadError && (
           <div className="mb-5 rounded-lg border border-[#EEDFA8] bg-[#FBF3DB] p-3.5 text-xs text-[#956400]">
@@ -227,72 +274,75 @@ export function App() {
         )}
 
         <div key={activeTab} className="pf-animate-page">
-          {activeTab === 'home' && (
-            <HomePage
-              summary={summary}
-              safeZones={safeZones}
-              helpRequests={helpRequests}
-              waterStations={waterStations}
-              rainSummary={rainSummary}
-              weatherFlood={weatherFlood}
-              latestPosts={latestPosts}
-              settings={settings}
-              onNavigate={navigateToTab}
-            />
-          )}
+          <Suspense fallback={<PageFallback />}>
+            {activeTab === 'home' && (
+              <HomePage
+                summary={summary}
+                safeZones={safeZones}
+                helpRequests={helpRequests}
+                waterStations={waterStations}
+                rainSummary={rainSummary}
+                weatherFlood={weatherFlood}
+                latestPosts={latestPosts}
+                settings={settings}
+                onNavigate={navigateToTab}
+              />
+            )}
 
-          {activeTab === 'safe-zones' && <SafeZonesPage safeZones={safeZones} />}
+            {activeTab === 'safe-zones' && <SafeZonesPage safeZones={safeZones} />}
 
-          {activeTab === 'help' && (
-            <HelpRequestPage user={user} onCreated={refreshData} />
-          )}
+            {activeTab === 'help' && (
+              <HelpRequestPage user={user} onCreated={refreshData} />
+            )}
 
-          {activeTab === 'water' && (
-            <WaterLevelsPage
-              stations={waterStations}
-              rain={rainSummary}
-              weather={weatherFlood}
-              reports={waterReports}
-              source={waterSource}
-              fetchedAt={waterFetchedAt}
-              user={user}
-              onRefresh={async () => {
-                await Promise.all([refreshWater(), refreshData()]);
-              }}
-            />
-          )}
+            {activeTab === 'water' && (
+              <WaterLevelsPage
+                stations={waterStations}
+                rain={rainSummary}
+                weather={weatherFlood}
+                reports={waterReports}
+                source={waterSource}
+                fetchedAt={waterFetchedAt}
+                user={user}
+                onRefresh={async () => {
+                  await Promise.all([refreshWater(), refreshData()]);
+                }}
+              />
+            )}
 
-          {activeTab === 'donations' && (
-            <DonationsPage
-              donationRequests={donationRequests}
-              inventoryItems={inventoryItems}
-              user={user}
-              onDonated={refreshData}
-            />
-          )}
+            {activeTab === 'donations' && (
+              <DonationsPage
+                donationRequests={donationRequests}
+                inventoryItems={inventoryItems}
+                inventoryLots={inventoryLots}
+                user={user}
+                onDonated={refreshData}
+              />
+            )}
 
-          {activeTab === 'volunteers' && (
-            <VolunteersPage
-              summary={volunteerSummary}
-              user={user}
-              onRegistered={refreshData}
-            />
-          )}
+            {activeTab === 'volunteers' && (
+              <VolunteersPage
+                summary={volunteerSummary}
+                user={user}
+                onRegistered={refreshData}
+              />
+            )}
 
-          {activeTab === 'forum' && (
-            <ForumNewsPage
-              user={user}
-              settings={settings}
-              onOpenAuth={() => setAuthOpen(true)}
-            />
-          )}
+            {activeTab === 'forum' && (
+              <ForumNewsPage
+                user={user}
+                settings={settings}
+                onOpenAuth={() => setAuthOpen(true)}
+              />
+            )}
 
-          {activeTab === 'account' && user && (
-            <AccountPage
-              user={user}
-              onGoAdmin={user.role === 'admin' ? navigateToAdmin : undefined}
-            />
-          )}
+            {activeTab === 'account' && user && (
+              <AccountPage
+                user={user}
+                onGoAdmin={user.role === 'admin' ? navigateToAdmin : undefined}
+              />
+            )}
+          </Suspense>
         </div>
       </main>
 

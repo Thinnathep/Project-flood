@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   Waves,
   RefreshCw,
@@ -60,6 +60,8 @@ export function WaterLevelsPage({
   const [refreshing, setRefreshing] = useState(false);
 
   // Community report form
+  const formStartedAt = useRef(Date.now());
+  const [honeypot, setHoneypot] = useState('');
   const [showForm, setShowForm] = useState(false);
   const [reporterName, setReporterName] = useState(user?.name || '');
   const [district, setDistrict] = useState<string>('เมืองเชียงราย');
@@ -89,6 +91,35 @@ export function WaterLevelsPage({
         s.river_name.toLowerCase().includes(q) ||
         s.district.toLowerCase().includes(q) ||
         s.station_code.toLowerCase().includes(q)
+      );
+    }
+    return true;
+  });
+
+  const filteredRainStations = (rain?.top_stations || []).filter((rs) => {
+    if (districtFilter && !rs.district.includes(districtFilter)) return false;
+    if (search.trim()) {
+      const q = search.trim().toLowerCase();
+      return (
+        rs.station_name.toLowerCase().includes(q) ||
+        rs.district.toLowerCase().includes(q) ||
+        rs.subdistrict.toLowerCase().includes(q) ||
+        rs.agency_name.toLowerCase().includes(q)
+      );
+    }
+    return true;
+  });
+
+  const filteredReports = reports.filter((r) => {
+    if (districtFilter && !r.district.includes(districtFilter)) return false;
+    if (statusFilter && r.status !== statusFilter) return false;
+    if (search.trim()) {
+      const q = search.trim().toLowerCase();
+      return (
+        r.location.toLowerCase().includes(q) ||
+        r.water_source_name.toLowerCase().includes(q) ||
+        r.district.toLowerCase().includes(q) ||
+        r.reporter_name.toLowerCase().includes(q)
       );
     }
     return true;
@@ -129,6 +160,8 @@ export function WaterLevelsPage({
         longitude: lng ? Number(lng) : null,
         description,
         image_url: imageUrl || null,
+        _hp: honeypot,
+        _form_started_at: formStartedAt.current,
       });
       setMsg('บันทึกรายงานระดับน้ำจากพื้นที่แล้ว');
       setLocation('');
@@ -271,7 +304,16 @@ export function WaterLevelsPage({
 
       {/* Community Report Form */}
       {showForm && (
-        <form onSubmit={handleSubmit} className="pf-card space-y-3.5 p-5">
+        <form onSubmit={handleSubmit} className="pf-card pf-animate-page space-y-3.5 p-5">
+          <input
+            type="text"
+            tabIndex={-1}
+            autoComplete="off"
+            value={honeypot}
+            onChange={(e) => setHoneypot(e.target.value)}
+            aria-hidden="true"
+            className="hidden"
+          />
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-bold text-[#1A1A1A]">รายงานระดับน้ำจากพื้นที่จริง</h2>
             <button
@@ -429,27 +471,33 @@ export function WaterLevelsPage({
           </button>
         </div>
 
-        {viewMode === 'water' && (
-          <div className="flex flex-wrap gap-1.5">
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-[#6B6B68]" />
-              <input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="ค้นหาสถานี..."
-                className="rounded-md border border-[#EAEAEA] bg-white py-1.5 pl-8 pr-3 text-xs"
-              />
-            </div>
-            <select
-              value={districtFilter}
-              onChange={(e) => setDistrictFilter(e.target.value)}
-              className="rounded-md border border-[#EAEAEA] bg-white px-2.5 py-1.5 text-xs"
-            >
-              <option value="">ทุกอำเภอ</option>
-              {CHIANG_RAI_DISTRICTS.map((d) => (
-                <option key={d} value={d}>อ.{d}</option>
-              ))}
-            </select>
+        <div className="flex flex-wrap gap-1.5">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-[#6B6B68]" />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={
+                viewMode === 'water'
+                  ? 'ค้นหาสถานีน้ำ...'
+                  : viewMode === 'rain'
+                  ? 'ค้นหาสถานีฝน...'
+                  : 'ค้นหาจุดรายงาน...'
+              }
+              className="rounded-md border border-[#EAEAEA] bg-white py-1.5 pl-8 pr-3 text-xs"
+            />
+          </div>
+          <select
+            value={districtFilter}
+            onChange={(e) => setDistrictFilter(e.target.value)}
+            className="rounded-md border border-[#EAEAEA] bg-white px-2.5 py-1.5 text-xs"
+          >
+            <option value="">ทุกอำเภอ</option>
+            {CHIANG_RAI_DISTRICTS.map((d) => (
+              <option key={d} value={d}>อ.{d}</option>
+            ))}
+          </select>
+          {viewMode !== 'rain' && (
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value as '' | 'normal' | 'warning' | 'danger')}
@@ -460,8 +508,8 @@ export function WaterLevelsPage({
               <option value="warning">เฝ้าระวัง</option>
               <option value="normal">ปกติ</option>
             </select>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       {/* View 1: Live River Stations */}
@@ -540,7 +588,7 @@ export function WaterLevelsPage({
             </div>
           ) : (
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {rain.top_stations.map((rs) => {
+              {filteredRainStations.map((rs) => {
                 const badge = RAIN_LEVEL_META[rs.level] || RAIN_LEVEL_META.none;
                 return (
                   <div key={rs.id} className="pf-card p-4">
@@ -577,7 +625,7 @@ export function WaterLevelsPage({
       {/* View 3: Community Reports */}
       {viewMode === 'reports' && (
         <div className="grid gap-3 md:grid-cols-2">
-          {reports.map((r) => {
+          {filteredReports.map((r) => {
             const meta = WATER_STATUS_META[r.status];
             return (
               <div key={r.id} className="pf-card flex flex-col justify-between p-4">

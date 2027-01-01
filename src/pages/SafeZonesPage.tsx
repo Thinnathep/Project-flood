@@ -8,6 +8,8 @@ import {
   ChevronLeft,
   ChevronRight,
   ZoomIn,
+  Search,
+  Package,
 } from 'lucide-react';
 import type { SafeZone, SafeZoneImage } from '../types';
 import { CHIANG_RAI_DISTRICTS, SAFE_ZONE_TYPE_LABELS } from '../types';
@@ -20,20 +22,34 @@ interface SafeZonesPageProps {
 }
 
 export function SafeZonesPage({ safeZones }: SafeZonesPageProps) {
+  const [search, setSearch] = useState('');
   const [district, setDistrict] = useState('');
   const [type, setType] = useState('');
+  const [statusChip, setStatusChip] = useState<'all' | 'active' | 'full' | 'has_images'>('all');
   const [galleryZone, setGalleryZone] = useState<SafeZone | null>(null);
   const [galleryImages, setGalleryImages] = useState<SafeZoneImage[]>([]);
   const [loadingGallery, setLoadingGallery] = useState(false);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
 
-  const filtered = useMemo(
-    () =>
-      safeZones.filter(
-        (z) => (!district || z.district === district) && (!type || z.type === type)
-      ),
-    [safeZones, district, type]
-  );
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return safeZones.filter((z) => {
+      if (district && z.district !== district) return false;
+      if (type && z.type !== type) return false;
+      if (statusChip === 'active' && z.status !== 'active') return false;
+      if (statusChip === 'full' && z.status !== 'full') return false;
+      if (statusChip === 'has_images' && (z.image_count ?? 0) === 0) return false;
+      if (q) {
+        return (
+          z.name.toLowerCase().includes(q) ||
+          z.address.toLowerCase().includes(q) ||
+          z.district.toLowerCase().includes(q) ||
+          (z.details || '').toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [safeZones, search, district, type, statusChip]);
 
   async function openGallery(zone: SafeZone) {
     setGalleryZone(zone);
@@ -81,7 +97,7 @@ export function SafeZonesPage({ safeZones }: SafeZonesPageProps) {
 
   return (
     <div className="space-y-5 sm:space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+      <div className="space-y-3">
         <div>
           <h1 className="text-xl font-bold text-[#1A1A1A] sm:text-2xl">
             จุดปลอดภัยและศูนย์พักพิง จ.เชียงราย
@@ -91,32 +107,62 @@ export function SafeZonesPage({ safeZones }: SafeZonesPageProps) {
           </p>
         </div>
 
-        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
-          <select
-            aria-label="กรองตามอำเภอ"
-            value={district}
-            onChange={(e) => setDistrict(e.target.value)}
-            className="min-h-[42px] rounded-lg border border-[#EAEAEA] bg-white px-3 py-2 text-xs text-[#1A1A1A] focus:border-[#1A1A1A] focus:outline-none sm:text-sm"
-          >
-            <option value="">ทุกอำเภอ</option>
-            {CHIANG_RAI_DISTRICTS.map((d) => (
-              <option key={d} value={d}>
-                อ.{d}
-              </option>
-            ))}
-          </select>
+        <div className="pf-card space-y-2.5 p-3.5">
+          <div className="grid gap-2 sm:grid-cols-4">
+            <div className="relative sm:col-span-2">
+              <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-[#6B6B68]" />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="ค้นหาชื่อศูนย์ ที่อยู่ หรืออำเภอ..."
+                className="min-h-[40px] w-full rounded-md border border-[#EAEAEA] bg-white py-2 pl-9 pr-3 text-xs focus:border-[#1A1A1A] focus:outline-none"
+              />
+            </div>
 
-          <select
-            aria-label="กรองตามประเภท"
-            value={type}
-            onChange={(e) => setType(e.target.value)}
-            className="min-h-[42px] rounded-lg border border-[#EAEAEA] bg-white px-3 py-2 text-xs text-[#1A1A1A] focus:border-[#1A1A1A] focus:outline-none sm:text-sm"
-          >
-            <option value="">ทุกประเภท</option>
-            <option value="shelter">ศูนย์พักพิง</option>
-            <option value="hospital">โรงพยาบาล/จุดแพทย์</option>
-            <option value="supply_hub">ศูนย์รวมสิ่งของ/กู้ภัย</option>
-          </select>
+            <select
+              aria-label="กรองตามอำเภอ"
+              value={district}
+              onChange={(e) => setDistrict(e.target.value)}
+              className="min-h-[40px] rounded-md border border-[#EAEAEA] bg-white px-3 py-2 text-xs text-[#1A1A1A] focus:border-[#1A1A1A] focus:outline-none"
+            >
+              <option value="">ทุกอำเภอ</option>
+              {CHIANG_RAI_DISTRICTS.map((d) => (
+                <option key={d} value={d}>
+                  อ.{d}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="กรองตามประเภท"
+              value={type}
+              onChange={(e) => setType(e.target.value)}
+              className="min-h-[40px] rounded-md border border-[#EAEAEA] bg-white px-3 py-2 text-xs text-[#1A1A1A] focus:border-[#1A1A1A] focus:outline-none"
+            >
+              <option value="">ทุกประเภท</option>
+              <option value="shelter">ศูนย์พักพิง</option>
+              <option value="hospital">โรงพยาบาล/จุดแพทย์</option>
+              <option value="supply_hub">ศูนย์รวมสิ่งของ/กู้ภัย</option>
+            </select>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              { id: 'all', label: `ทั้งหมด (${safeZones.length})` },
+              { id: 'active', label: 'เปิดรับอยู่' },
+              { id: 'full', label: 'เต็มแล้ว' },
+              { id: 'has_images', label: 'มีภาพสถานที่' },
+            ].map((chip) => (
+              <button
+                key={chip.id}
+                type="button"
+                onClick={() => setStatusChip(chip.id as typeof statusChip)}
+                className={`pf-chip ${statusChip === chip.id ? 'pf-chip-active' : ''}`}
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -195,6 +241,12 @@ export function SafeZonesPage({ safeZones }: SafeZonesPageProps) {
                     </p>
 
                     {z.details && <p className="mt-2 text-xs text-[#2F3437]">{z.details}</p>}
+
+                    {(z.dispatched_units ?? 0) > 0 && (
+                      <div className="mt-2 inline-flex items-center gap-1 rounded-md bg-[#EDF3EC] px-2 py-0.5 text-[11px] font-medium text-[#346538]">
+                        <Package className="h-3 w-3" /> ได้รับจัดส่งสิ่งของจากคลังกลางแล้ว {z.dispatched_units} ชิ้น
+                      </div>
+                    )}
 
                     <div className="mt-4">
                       <div className="flex items-center justify-between text-xs">

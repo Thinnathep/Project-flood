@@ -1,4 +1,5 @@
 import type { Env } from './db';
+import { constantTimeEqual } from './security';
 
 export interface SessionUser {
   id: number;
@@ -140,7 +141,7 @@ export async function verifySessionToken(token: string, env: Env): Promise<Sessi
     const expectedSig = base64UrlEncode(
       new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${header}.${payload}`)))
     );
-    if (sig !== expectedSig) return null;
+    if (!constantTimeEqual(sig, expectedSig)) return null;
     const decoded = JSON.parse(base64UrlDecode(payload)) as SessionUser & { exp?: number };
     if (!decoded.exp || decoded.exp < Math.floor(Date.now() / 1000)) return null;
     return {

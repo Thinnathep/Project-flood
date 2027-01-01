@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Shield,
   AlertTriangle,
@@ -24,15 +24,23 @@ import {
   MapPin,
   Radio,
   Database,
+  Search,
+  History,
+  ShieldAlert,
+  CalendarClock,
+  Globe2,
+  RefreshCw,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import type {
   AdminUser,
+  AuditLogEntry,
   ContactMessage,
   DemoDataSummary,
   Donation,
   HelpRequest,
   InventoryItem,
+  InventoryLot,
   InventoryMovement,
   ItemCategory,
   SafeZone,
@@ -45,6 +53,7 @@ import {
   CHIANG_RAI_DISTRICTS,
   HELP_STATUS_META,
   ITEM_CATEGORY_LABELS,
+  RISK_FLAG_LABELS,
   TRIGGER_SOURCE_LABELS,
   VOLUNTEER_STATUS_META,
 } from '../types';
@@ -56,6 +65,7 @@ interface AdminShellProps {
   safeZones: SafeZone[];
   helpRequests: HelpRequest[];
   inventoryItems: InventoryItem[];
+  inventoryLots?: InventoryLot[];
   inventoryMovements: InventoryMovement[];
   settings: SiteSettings | null;
   onAuthenticated: (user: User) => void;
@@ -71,6 +81,7 @@ type AdminSection =
   | 'inventory'
   | 'volunteers'
   | 'contacts'
+  | 'audit'
   | 'settings';
 
 export function AdminShell({
@@ -78,6 +89,7 @@ export function AdminShell({
   safeZones,
   helpRequests,
   inventoryItems,
+  inventoryLots = [],
   inventoryMovements,
   settings,
   onAuthenticated,
@@ -100,9 +112,35 @@ export function AdminShell({
   const [volunteers, setVolunteers] = useState<Volunteer[]>([]);
   const [contacts, setContacts] = useState<ContactMessage[]>([]);
   const [adminUsers, setAdminUsers] = useState<AdminUser[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [auditStats, setAuditStats] = useState<{
+    total: number;
+    last_24h: number;
+    security_events: number;
+  }>({ total: 0, last_24h: 0, security_events: 0 });
+  const [auditFilterEntity, setAuditFilterEntity] = useState('');
+  const [auditFilterAction, setAuditFilterAction] = useState('');
+  const [auditSearch, setAuditSearch] = useState('');
+  const [expandedAuditId, setExpandedAuditId] = useState<number | null>(null);
   const [demoSummary, setDemoSummary] = useState<DemoDataSummary | null>(null);
   const [purgingDemo, setPurgingDemo] = useState(false);
   const [purgeMsg, setPurgeMsg] = useState('');
+
+  // Admin Search & Filters
+  const [sosSearch, setSosSearch] = useState('');
+  const [sosDistrict, setSosDistrict] = useState('');
+  const [sosFilter, setSosFilter] = useState<'all' | 'active' | 'risky' | 'canceled'>('all');
+
+  const [donSearch, setDonSearch] = useState('');
+  const [donFilter, setDonFilter] = useState<'all' | 'pledged' | 'received' | 'risky'>('all');
+  const [donActionMsg, setDonActionMsg] = useState('');
+
+  const [invSearch, setInvSearch] = useState('');
+  const [invFilter, setInvFilter] = useState<'all' | 'low' | 'expiring' | 'expired'>('all');
+
+  const [volSearch, setVolSearch] = useState('');
+  const [volDistrict, setVolDistrict] = useState('');
+  const [volFilter, setVolFilter] = useState<'all' | 'pending' | 'boats' | 'vehicles'>('all');
 
   // SOS notes
   const [noteById, setNoteById] = useState<Record<number, string>>({});
@@ -136,6 +174,9 @@ export function AdminShell({
     quantity: 50,
     min_threshold: 15,
     storage_location: 'คลังกลาง ศาลากลาง จ.เชียงราย',
+    expires_at: '',
+    origin_scope: 'chiang_rai' as 'chiang_rai' | 'domestic_th' | 'international',
+    origin_country: 'Thailand',
   });
   const [movementForm, setMovementForm] = useState({
     inventory_item_id: 0,
@@ -144,6 +185,10 @@ export function AdminShell({
     recipient_name: '',
     recipient_district: 'แม่สาย',
     safe_zone_id: '',
+    help_request_id: '',
+    expires_at: '',
+    origin_scope: 'chiang_rai' as 'chiang_rai' | 'domestic_th' | 'international',
+    origin_country: 'Thailand',
     reason: '',
   });
   const [stockMsg, setStockMsg] = useState('');
@@ -172,21 +217,42 @@ export function AdminShell({
     }
   }, [inventoryItems, movementForm.inventory_item_id]);
 
+  async function loadAuditLogs() {
+    if (!isAdmin) return;
+    try {
+      const res = await api.getAuditLogs({
+        entity_type: auditFilterEntity,
+        action: auditFilterAction,
+        q: auditSearch,
+        limit: 120,
+      });
+      setAuditLogs(res.logs || []);
+      setAuditStats(res.stats || { total: 0, last_24h: 0, security_events: 0 });
+    } catch {
+      // ignore quietly
+    }
+  }
+
   async function loadAdminData() {
     if (!isAdmin) return;
     try {
-      const [donRes, volRes, conRes, usrRes, demoRes] = await Promise.all([
+      const [donRes, volRes, conRes, usrRes, demoRes, auditRes] = await Promise.all([
         api.getDonations(false),
         api.getVolunteers(),
         api.getContacts(),
         api.getAdminUsers(),
         api.getDemoDataSummary().catch(() => null),
+        api.getAuditLogs({ limit: 80 }).catch(() => null),
       ]);
       setDonations(donRes.donations || []);
       setVolunteers(volRes.volunteers || []);
       setContacts(conRes.messages || []);
       setAdminUsers(usrRes.users || []);
       if (demoRes) setDemoSummary(demoRes);
+      if (auditRes) {
+        setAuditLogs(auditRes.logs || []);
+        setAuditStats(auditRes.stats || { total: 0, last_24h: 0, security_events: 0 });
+      }
     } catch {
       // ignore quietly
     }
@@ -195,6 +261,12 @@ export function AdminShell({
   useEffect(() => {
     loadAdminData();
   }, [isAdmin, helpRequests]);
+
+  useEffect(() => {
+    if (section === 'audit') {
+      loadAuditLogs();
+    }
+  }, [section, auditFilterEntity, auditFilterAction]);
 
   async function handleAdminLogin(e: React.FormEvent) {
     e.preventDefault();
@@ -286,10 +358,46 @@ export function AdminShell({
     onRefreshAll();
   }
 
-  async function handleConfirmDonation(id: number) {
-    await api.updateDonationStatus(id, 'received');
+  async function handleConfirmDonation(d: Donation) {
+    setDonActionMsg('');
+    const res = await api.updateDonationStatus(d.id, 'received', {
+      warehouse_location: d.warehouse_hub || 'คลังกลาง ศาลากลาง จ.เชียงราย',
+      expires_at: d.expires_at ? String(d.expires_at).slice(0, 10) : null,
+    });
+    if (res.lot) {
+      setDonActionMsg(
+        `รับเข้าคลังตัวกลางเรียบร้อย — สร้างรหัสล็อต ${res.lot.lot_code} (ตามรอยได้ทันที)`
+      );
+    }
     await loadAdminData();
     onRefreshAll();
+  }
+
+  async function handleCancelDonation(id: number) {
+    if (!confirm('ยืนยันยกเลิก/ปฏิเสธรายการบริจาคนี้ (กรณีข้อมูลเท็จหรือยกเลิกส่ง)?')) return;
+    await api.updateDonationStatus(id, 'canceled');
+    await loadAdminData();
+    onRefreshAll();
+  }
+
+  async function handleDisposeLot(lot: InventoryLot) {
+    if (
+      !confirm(
+        `ยืนยันคัดแยกล็อต ${lot.lot_code} (${lot.item_name} คงเหลือ ${lot.remaining_qty}) ออกจากยอดพร้อมจ่าย?`
+      )
+    ) {
+      return;
+    }
+    setStockErr('');
+    setStockMsg('');
+    try {
+      const res = await api.disposeInventoryLot(lot.id, 'dispose_lot', 'คัดแยกของหมดอายุ/เสื่อมสภาพ');
+      setStockMsg(`คัดแยกล็อต ${lot.lot_code} ออกแล้ว (หักยอด ${res.deducted} ชิ้น และบันทึก Audit Log แล้ว)`);
+      await loadAdminData();
+      onRefreshAll();
+    } catch (err) {
+      setStockErr(err instanceof Error ? err.message : 'คัดแยกไม่สำเร็จ');
+    }
   }
 
   async function handleCreateNeed(e: React.FormEvent) {
@@ -313,7 +421,10 @@ export function AdminShell({
     setStockErr('');
     setStockMsg('');
     try {
-      await api.createInventoryItem(newItem);
+      const res = await api.createInventoryItem({
+        ...newItem,
+        expires_at: newItem.expires_at || null,
+      });
       setNewItem({
         name: '',
         category: 'food_water',
@@ -321,8 +432,13 @@ export function AdminShell({
         quantity: 50,
         min_threshold: 15,
         storage_location: 'คลังกลาง ศาลากลาง จ.เชียงราย',
+        expires_at: '',
+        origin_scope: 'chiang_rai',
+        origin_country: 'Thailand',
       });
-      setStockMsg('เพิ่มรายการในคลังเรียบร้อย');
+      setStockMsg(
+        `เพิ่มรายการในคลังเรียบร้อย${res.lot ? ` (รหัสล็อต ${res.lot.lot_code})` : ''}`
+      );
       onRefreshAll();
     } catch (err) {
       setStockErr(err instanceof Error ? err.message : 'เพิ่มไม่สำเร็จ');
@@ -334,19 +450,38 @@ export function AdminShell({
     setStockErr('');
     setStockMsg('');
     try {
-      await api.recordInventoryMovement({
+      const res = await api.recordInventoryMovement({
         inventory_item_id: Number(movementForm.inventory_item_id),
         movement_type: movementForm.movement_type,
         quantity: Number(movementForm.quantity),
         recipient_name: movementForm.recipient_name || undefined,
         recipient_district: movementForm.recipient_district || undefined,
         safe_zone_id: movementForm.safe_zone_id ? Number(movementForm.safe_zone_id) : null,
+        help_request_id: movementForm.help_request_id ? Number(movementForm.help_request_id) : null,
+        expires_at: movementForm.movement_type === 'in' ? movementForm.expires_at || null : null,
+        origin_scope: movementForm.origin_scope,
+        origin_country:
+          movementForm.origin_scope === 'international'
+            ? movementForm.origin_country || 'ต่างประเทศ'
+            : 'Thailand',
         reason: movementForm.reason || undefined,
       });
-      setStockMsg(
-        movementForm.movement_type === 'in' ? 'รับเข้าคลังแล้ว' : 'ตัดจ่ายสต็อกเรียบร้อย'
-      );
-      setMovementForm((f) => ({ ...f, quantity: 10, recipient_name: '', reason: '' }));
+      if (movementForm.movement_type === 'in') {
+        setStockMsg(`รับเข้าคลังแล้ว${res.lot ? ` — รหัสล็อต ${res.lot.lot_code}` : ''}`);
+      } else {
+        const lotSummary = (res.lots_used || []).map((l) => `${l.lot_code} (×${l.qty})`).join(', ');
+        setStockMsg(
+          `ตัดจ่าย FEFO สำเร็จ — ใบจ่าย ${res.handover_code || '-'}${lotSummary ? ` จาก ${lotSummary}` : ''}`
+        );
+      }
+      setMovementForm((f) => ({
+        ...f,
+        quantity: 10,
+        recipient_name: '',
+        help_request_id: '',
+        expires_at: '',
+        reason: '',
+      }));
       onRefreshAll();
     } catch (err) {
       setStockErr(err instanceof Error ? err.message : 'บันทึกสต็อกไม่สำเร็จ');
@@ -483,11 +618,114 @@ export function AdminShell({
     );
   }
 
+  const filteredHelp = useMemo(() => {
+    const q = sosSearch.trim().toLowerCase();
+    return helpRequests.filter((r) => {
+      if (sosDistrict && r.district !== sosDistrict) return false;
+      if (sosFilter === 'active' && (r.status === 'resolved' || r.status === 'canceled')) return false;
+      if (sosFilter === 'risky' && (r.risk_score ?? 0) < 30) return false;
+      if (sosFilter === 'canceled' && r.status !== 'canceled') return false;
+      if (q) {
+        return (
+          r.tracking_code.toLowerCase().includes(q) ||
+          r.reporter_name.toLowerCase().includes(q) ||
+          r.reporter_phone.toLowerCase().includes(q) ||
+          r.location_text.toLowerCase().includes(q) ||
+          r.description.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [helpRequests, sosSearch, sosDistrict, sosFilter]);
+
+  const filteredDonations = useMemo(() => {
+    const q = donSearch.trim().toLowerCase();
+    return donations.filter((d) => {
+      if (donFilter === 'pledged' && d.status !== 'pledged' && d.status !== 'in_transit') return false;
+      if (donFilter === 'received' && d.status !== 'received') return false;
+      if (donFilter === 'risky' && (d.risk_score ?? 0) < 30) return false;
+      if (q) {
+        return (
+          (d.tracking_code || '').toLowerCase().includes(q) ||
+          d.items_summary.toLowerCase().includes(q) ||
+          d.donor_name.toLowerCase().includes(q) ||
+          d.donor_phone.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [donations, donSearch, donFilter]);
+
+  const filteredInventoryItems = useMemo(() => {
+    const q = invSearch.trim().toLowerCase();
+    return inventoryItems.filter((it) => {
+      if (invFilter === 'low' && it.quantity > it.min_threshold) return false;
+      if (
+        invFilter === 'expiring' &&
+        it.expiry_state !== 'expiring_7d' &&
+        it.expiry_state !== 'expiring_30d'
+      ) {
+        return false;
+      }
+      if (invFilter === 'expired' && (it.expired_qty ?? 0) <= 0 && it.expiry_state !== 'expired') {
+        return false;
+      }
+      if (q) {
+        return (
+          it.name.toLowerCase().includes(q) ||
+          it.storage_location.toLowerCase().includes(q) ||
+          ITEM_CATEGORY_LABELS[it.category].toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [inventoryItems, invSearch, invFilter]);
+
+  const filteredLots = useMemo(() => {
+    const q = invSearch.trim().toLowerCase();
+    return inventoryLots.filter((l) => {
+      if (invFilter === 'expiring' && l.expiry_state !== 'expiring_7d' && l.expiry_state !== 'expiring_30d') {
+        return false;
+      }
+      if (invFilter === 'expired' && l.expiry_state !== 'expired' && l.status !== 'expired') {
+        return false;
+      }
+      if (q) {
+        return (
+          l.lot_code.toLowerCase().includes(q) ||
+          (l.item_name || '').toLowerCase().includes(q) ||
+          (l.donation_tracking_code || '').toLowerCase().includes(q) ||
+          l.origin_country.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [inventoryLots, invSearch, invFilter]);
+
+  const filteredVolunteers = useMemo(() => {
+    const q = volSearch.trim().toLowerCase();
+    return volunteers.filter((v) => {
+      if (volDistrict && v.district !== volDistrict) return false;
+      if (volFilter === 'pending' && v.status !== 'pending') return false;
+      if (volFilter === 'boats' && !v.has_boat) return false;
+      if (volFilter === 'vehicles' && !v.has_vehicle) return false;
+      if (q) {
+        return (
+          v.full_name.toLowerCase().includes(q) ||
+          v.phone.toLowerCase().includes(q) ||
+          v.skills.toLowerCase().includes(q) ||
+          v.district.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [volunteers, volSearch, volDistrict, volFilter]);
+
   const navItems: { id: AdminSection; label: string; count?: number; icon: typeof Shield }[] = [
     { id: 'sos', label: 'เคสฉุกเฉิน SOS', count: helpRequests.length, icon: AlertTriangle },
     { id: 'zones', label: 'จุดปลอดภัย & รูป', count: safeZones.length, icon: ShieldCheck },
-    { id: 'donations', label: 'การบริจาค', count: donations.length, icon: HeartHandshake },
-    { id: 'inventory', label: 'คลังสต็อกสิ่งของ', count: inventoryItems.length, icon: Package },
+    { id: 'donations', label: 'การบริจาค & คลังรับ', count: donations.length, icon: HeartHandshake },
+    { id: 'inventory', label: 'คลังสต็อก & FEFO', count: inventoryItems.length, icon: Package },
     { id: 'volunteers', label: 'อาสาสมัคร', count: volunteers.length, icon: Users },
     {
       id: 'contacts',
@@ -495,6 +733,7 @@ export function AdminShell({
       count: contacts.filter((c) => c.status !== 'resolved').length,
       icon: Mail,
     },
+    { id: 'audit', label: 'ประวัติ Audit & ตามรอย', count: auditStats.total || undefined, icon: History },
     { id: 'settings', label: 'ผู้ใช้ / ตั้งค่า / Demo', icon: Settings },
   ];
 
@@ -614,32 +853,84 @@ export function AdminShell({
       {/* Main Content */}
       <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
         <div key={section} className="pf-animate-page mx-auto max-w-5xl space-y-5">
-          {/* 1. SOS MANAGEMENT WITH TELEMETRY */}
+          {/* 1. SOS MANAGEMENT WITH TELEMETRY & ANTI-FRAUD TRIAGE */}
           {section === 'sos' && (
             <section className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h1 className="text-lg font-bold">เคสขอความช่วยเหลือ & สัญญาณ SOS</h1>
+                  <h1 className="text-lg font-bold">เคสขอความช่วยเหลือ & คัดกรองความเสี่ยง SOS</h1>
                   <p className="text-xs text-[#6B6B68]">
-                    แสดงพิกัด GPS ความแม่นยำ ระดับแบตเตอรี่ และช่องทางการส่งสัญญาณจากมือถือผู้แจ้ง
+                    แสดงพิกัด GPS แบตเตอรี่ และป้ายคัดกรองอัตโนมัติ (Risk Score) เพื่อช่วยแยกเคสจริงออกจากข้อมูลเท็จ/สแปม
                   </p>
                 </div>
               </div>
 
-              {helpRequests.length === 0 ? (
+              {/* Search & Filter Bar */}
+              <div className="pf-card space-y-2.5 p-3.5">
+                <div className="grid gap-2 sm:grid-cols-3">
+                  <div className="relative sm:col-span-2">
+                    <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-[#6B6B68]" />
+                    <input
+                      value={sosSearch}
+                      onChange={(e) => setSosSearch(e.target.value)}
+                      placeholder="ค้นหารหัส CR-..., ชื่อผู้แจ้ง, เบอร์โทร, จุดสังเกต..."
+                      className="min-h-[40px] w-full rounded-md border border-[#EAEAEA] bg-white py-2 pl-9 pr-3 text-xs focus:border-[#1A1A1A] focus:outline-none"
+                    />
+                  </div>
+                  <select
+                    value={sosDistrict}
+                    onChange={(e) => setSosDistrict(e.target.value)}
+                    className="min-h-[40px] rounded-md border border-[#EAEAEA] bg-white px-3 py-2 text-xs"
+                  >
+                    <option value="">ทุกอำเภอ</option>
+                    {CHIANG_RAI_DISTRICTS.map((d) => (
+                      <option key={d} value={d}>อ.{d}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { id: 'all', label: `ทั้งหมด (${helpRequests.length})` },
+                    { id: 'active', label: 'กำลังดำเนินการ/รอช่วย' },
+                    {
+                      id: 'risky',
+                      label: `เสี่ยง/น่าสงสัย (${helpRequests.filter((r) => (r.risk_score ?? 0) >= 30).length})`,
+                    },
+                    { id: 'canceled', label: 'ยกเลิก/สแปม' },
+                  ].map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setSosFilter(f.id as typeof sosFilter)}
+                      className={`pf-chip ${sosFilter === f.id ? 'pf-chip-active' : ''}`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {filteredHelp.length === 0 ? (
                 <div className="pf-card p-8 text-center text-sm text-[#6B6B68]">
-                  ยังไม่มีคำร้องขอความช่วยเหลือในระบบ
+                  ไม่พบคำร้องขอความช่วยเหลือที่ตรงกับตัวกรอง
                 </div>
               ) : (
-                helpRequests.map((r) => {
+                filteredHelp.map((r) => {
                   const triggerLabel =
                     r.trigger_source && TRIGGER_SOURCE_LABELS[r.trigger_source]
                       ? TRIGGER_SOURCE_LABELS[r.trigger_source]
                       : 'แบบฟอร์ม';
                   const isRapid = r.trigger_source && r.trigger_source !== 'manual_form';
+                  const riskScore = r.risk_score ?? 0;
+                  const riskFlags = Array.isArray(r.risk_flags) ? r.risk_flags : [];
 
                   return (
-                    <div key={r.id} className="pf-card p-4 sm:p-5">
+                    <div
+                      key={r.id}
+                      className={`pf-card p-4 sm:p-5 ${
+                        riskScore >= 60 ? 'border-[#F6C8CB]' : riskScore >= 30 ? 'border-[#EEDFA8]' : ''
+                      }`}
+                    >
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div>
                           <div className="flex flex-wrap items-center gap-2">
@@ -663,6 +954,17 @@ export function AdminShell({
                             <span className="text-xs font-semibold text-[#9F2F2D]">
                               ด่วน {r.urgency_level}/5
                             </span>
+                            {riskScore >= 30 && (
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[10px] font-bold ${
+                                  riskScore >= 60
+                                    ? 'bg-[#FDEBEC] text-[#9F2F2D]'
+                                    : 'bg-[#FBF3DB] text-[#956400]'
+                                }`}
+                              >
+                                <ShieldAlert className="h-3 w-3" /> Risk {riskScore}
+                              </span>
+                            )}
                             <DemoBadge show={r.is_demo} />
                           </div>
                           <div className="mt-1 text-xs text-[#6B6B68]">
@@ -684,6 +986,17 @@ export function AdminShell({
                           </a>
                         )}
                       </div>
+
+                      {riskFlags.length > 0 && (
+                        <div className="mt-2 flex flex-wrap gap-1.5 rounded-md border border-[#EEDFA8] bg-[#FBF3DB]/60 px-2.5 py-1.5 text-[11px] text-[#956400]">
+                          <strong>สัญญาณเตือน Anti-Fraud:</strong>
+                          {riskFlags.map((fl) => (
+                            <span key={fl} className="rounded bg-white px-1.5 py-0.5 text-[10px]">
+                              {RISK_FLAG_LABELS[fl] || fl}
+                            </span>
+                          ))}
+                        </div>
+                      )}
 
                       <p className="mt-2.5 text-sm text-[#2F3437]">{r.description}</p>
 
@@ -713,6 +1026,7 @@ export function AdminShell({
                         <img
                           src={r.image_url}
                           alt="ภาพสถานการณ์"
+                          loading="lazy"
                           className="mt-3 h-40 rounded-lg object-cover"
                         />
                       )}
@@ -745,6 +1059,13 @@ export function AdminShell({
                             className="rounded-md bg-[#EDF3EC] px-3 py-2 text-xs font-medium text-[#346538]"
                           >
                             ช่วยแล้ว
+                          </button>
+                          <button
+                            disabled={busyId === r.id}
+                            onClick={() => handleUpdateCase(r.id, 'canceled')}
+                            className="rounded-md border border-[#F6C8CB] bg-[#FDEBEC] px-3 py-2 text-xs font-medium text-[#9F2F2D]"
+                          >
+                            ยกเลิก/สแปม
                           </button>
                         </div>
                       </div>
@@ -949,11 +1270,16 @@ export function AdminShell({
             </section>
           )}
 
-          {/* 3. DONATIONS */}
+          {/* 3. DONATIONS & ESCROW WAREHOUSE INTAKE */}
           {section === 'donations' && (
             <section className="space-y-4">
-              <div className="flex items-center justify-between">
-                <h1 className="text-lg font-bold">การบริจาคและประกาศขาดแคลน</h1>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h1 className="text-lg font-bold">การบริจาค & ตรวจรับเข้าคลังตัวกลาง</h1>
+                  <p className="text-xs text-[#6B6B68]">
+                    กด "ยืนยันรับเข้าคลัง" เพื่อตรวจของจริงและสร้างรหัส Lot อัตโนมัติ (ป้องกันยอดบริจาคปลอม)
+                  </p>
+                </div>
                 <button
                   type="button"
                   onClick={() => setShowAddNeed((v) => !v)}
@@ -963,8 +1289,14 @@ export function AdminShell({
                 </button>
               </div>
 
+              {donActionMsg && (
+                <div className="pf-animate-page rounded-md border border-[#CDE0CA] bg-[#EDF3EC] px-3 py-2 text-xs font-medium text-[#346538]">
+                  {donActionMsg}
+                </div>
+              )}
+
               {showAddNeed && (
-                <form onSubmit={handleCreateNeed} className="pf-card space-y-3 p-4">
+                <form onSubmit={handleCreateNeed} className="pf-card pf-animate-page space-y-3 p-4">
                   <div className="grid gap-3 sm:grid-cols-2">
                     <input
                       required
@@ -1011,71 +1343,164 @@ export function AdminShell({
                 </form>
               )}
 
+              {/* Search & Filter */}
+              <div className="pf-card space-y-2.5 p-3.5">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-[#6B6B68]" />
+                  <input
+                    value={donSearch}
+                    onChange={(e) => setDonSearch(e.target.value)}
+                    placeholder="ค้นหารหัส DON-..., สิ่งของ, ชื่อผู้บริจาค, เบอร์โทร..."
+                    className="min-h-[40px] w-full rounded-md border border-[#EAEAEA] bg-white py-2 pl-9 pr-3 text-xs focus:border-[#1A1A1A] focus:outline-none"
+                  />
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { id: 'all', label: `ทั้งหมด (${donations.length})` },
+                    { id: 'pledged', label: 'รอตรวจรับเข้าคลัง' },
+                    { id: 'received', label: 'รับเข้าคลังแล้ว' },
+                    {
+                      id: 'risky',
+                      label: `น่าสงสัย (${donations.filter((d) => (d.risk_score ?? 0) >= 30).length})`,
+                    },
+                  ].map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setDonFilter(f.id as typeof donFilter)}
+                      className={`pf-chip ${donFilter === f.id ? 'pf-chip-active' : ''}`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div className="space-y-2.5">
-                {donations.map((d) => (
-                  <div key={d.id} className="pf-card flex flex-wrap items-center justify-between gap-3 p-4">
-                    <div>
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-sm font-bold">{d.items_summary}</span>
-                        <span className="font-mono text-xs text-[#6B6B68]">×{d.quantity}</span>
-                        <DemoBadge show={d.is_demo} />
+                {filteredDonations.map((d) => {
+                  const riskScore = d.risk_score ?? 0;
+                  return (
+                    <div
+                      key={d.id}
+                      className={`pf-card flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between ${
+                        riskScore >= 30 ? 'border-[#EEDFA8]' : ''
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {d.tracking_code && (
+                            <span className="rounded bg-[#1A1A1A] px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                              {d.tracking_code}
+                            </span>
+                          )}
+                          <span className="text-sm font-bold text-[#1A1A1A]">{d.items_summary}</span>
+                          <span className="font-mono text-xs font-semibold text-[#2F3437]">×{d.quantity}</span>
+                          {d.lot_code && (
+                            <span className="rounded bg-[#EDF3EC] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#346538]">
+                              {d.lot_code}
+                            </span>
+                          )}
+                          {riskScore >= 30 && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[#FBF3DB] px-2 py-0.5 font-mono text-[10px] font-bold text-[#956400]">
+                              <ShieldAlert className="h-3 w-3" /> Risk {riskScore}
+                            </span>
+                          )}
+                          <DemoBadge show={d.is_demo} />
+                        </div>
+                        <div className="text-xs text-[#6B6B68]">
+                          ผู้บริจาค: {d.donor_name} ({d.donor_phone}) • {d.request_title || 'บริจาคทั่วไป'}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#6B6B68]">
+                          <span className="inline-flex items-center gap-1">
+                            <Globe2 className="h-3 w-3" />
+                            {d.origin_scope === 'international'
+                              ? `ต่างประเทศ (${d.origin_country || '-'})`
+                              : d.origin_scope === 'domestic_th'
+                              ? 'ต่างจังหวัดในไทย'
+                              : 'ใน จ.เชียงราย'}
+                          </span>
+                          {d.expires_at && (
+                            <span className="inline-flex items-center gap-1 font-mono text-[#1A1A1A]">
+                              <CalendarClock className="h-3 w-3" /> หมดอายุ {String(d.expires_at).slice(0, 10)}
+                            </span>
+                          )}
+                        </div>
                       </div>
-                      <div className="text-xs text-[#6B6B68]">
-                        ผู้บริจาค: {d.donor_name} ({d.donor_phone}) • {d.request_title || 'บริจาคทั่วไป'}
+                      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                        {d.status !== 'received' && d.status !== 'canceled' ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleConfirmDonation(d)}
+                              className="inline-flex min-h-[38px] items-center gap-1 rounded-md bg-[#EDF3EC] px-3 py-1.5 text-xs font-semibold text-[#346538] hover:bg-[#DDEBD9]"
+                            >
+                              <Check className="h-3.5 w-3.5" /> รับเข้าคลัง (สร้าง Lot)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleCancelDonation(d.id)}
+                              className="min-h-[38px] rounded-md border border-[#F6C8CB] bg-[#FDEBEC] px-2.5 py-1.5 text-xs font-medium text-[#9F2F2D]"
+                            >
+                              ยกเลิก
+                            </button>
+                          </>
+                        ) : (
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                              d.status === 'received'
+                                ? 'bg-[#EDF3EC] text-[#346538]'
+                                : 'bg-[#F3F2EE] text-[#6B6B68]'
+                            }`}
+                          >
+                            {d.status === 'received' ? 'รับเข้าคลังแล้ว' : 'ยกเลิกแล้ว'}
+                          </span>
+                        )}
                       </div>
                     </div>
-                    {d.status !== 'received' ? (
-                      <button
-                        type="button"
-                        onClick={() => handleConfirmDonation(d.id)}
-                        className="inline-flex items-center gap-1 rounded-md bg-[#EDF3EC] px-3 py-1.5 text-xs font-semibold text-[#346538]"
-                      >
-                        <Check className="h-3.5 w-3.5" /> ยืนยันรับของ
-                      </button>
-                    ) : (
-                      <span className="rounded-full bg-[#EDF3EC] px-2.5 py-0.5 text-xs font-medium text-[#346538]">
-                        รับแล้ว
-                      </span>
-                    )}
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </section>
           )}
 
-          {/* 4. INVENTORY STOCK */}
+          {/* 4. INVENTORY STOCK, LOTS & FEFO DISPATCH */}
           {section === 'inventory' && (
             <section className="space-y-5">
-              <h1 className="text-lg font-bold">คลังสต็อกรับเข้า / ตัดจ่าย</h1>
+              <div>
+                <h1 className="text-lg font-bold">คลังสต็อก ล็อตวันหมดอายุ & ตัดจ่ายแบบ FEFO</h1>
+                <p className="text-xs text-[#6B6B68]">
+                  ระบบตัดจ่ายจะเลือกหักจากล็อตที่ยังไม่หมดอายุและใกล้หมดอายุที่สุดก่อนโดยอัตโนมัติ (FEFO) พร้อมออกรหัสใบจ่าย DSP-...
+                </p>
+              </div>
 
-              {stockMsg && <div className="rounded-md bg-[#EDF3EC] px-3 py-2 text-xs text-[#346538]">{stockMsg}</div>}
-              {stockErr && <div className="rounded-md bg-[#FDEBEC] px-3 py-2 text-xs text-[#9F2F2D]">{stockErr}</div>}
+              {stockMsg && <div className="pf-animate-page rounded-md bg-[#EDF3EC] px-3 py-2 text-xs font-medium text-[#346538]">{stockMsg}</div>}
+              {stockErr && <div className="pf-animate-page rounded-md bg-[#FDEBEC] px-3 py-2 text-xs font-medium text-[#9F2F2D]">{stockErr}</div>}
 
               <div className="grid gap-4 lg:grid-cols-2">
                 <form onSubmit={handleRecordMovement} className="pf-card space-y-3 p-4">
-                  <h2 className="text-sm font-bold">รับเข้า / ตัดจ่ายสต็อก</h2>
+                  <h2 className="text-sm font-bold">รับเข้าคลัง (สร้าง Lot) / ตัดจ่ายแบบ FEFO</h2>
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
                       onClick={() => setMovementForm({ ...movementForm, movement_type: 'in' })}
-                      className={`flex items-center justify-center gap-1.5 rounded-md border py-2 text-xs font-semibold ${
+                      className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-md border py-2 text-xs font-semibold ${
                         movementForm.movement_type === 'in'
                           ? 'border-[#346538] bg-[#EDF3EC] text-[#346538]'
                           : 'border-[#EAEAEA] text-[#6B6B68]'
                       }`}
                     >
-                      <ArrowDownCircle className="h-3.5 w-3.5" /> รับเข้า
+                      <ArrowDownCircle className="h-3.5 w-3.5" /> รับเข้า (สร้าง Lot)
                     </button>
                     <button
                       type="button"
                       onClick={() => setMovementForm({ ...movementForm, movement_type: 'out' })}
-                      className={`flex items-center justify-center gap-1.5 rounded-md border py-2 text-xs font-semibold ${
+                      className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-md border py-2 text-xs font-semibold ${
                         movementForm.movement_type === 'out'
                           ? 'border-[#9F2F2D] bg-[#FDEBEC] text-[#9F2F2D]'
                           : 'border-[#EAEAEA] text-[#6B6B68]'
                       }`}
                     >
-                      <ArrowUpCircle className="h-3.5 w-3.5" /> ตัดจ่าย
+                      <ArrowUpCircle className="h-3.5 w-3.5" /> ตัดจ่าย FEFO
                     </button>
                   </div>
 
@@ -1098,6 +1523,7 @@ export function AdminShell({
                       required
                       value={movementForm.quantity}
                       onChange={(e) => setMovementForm({ ...movementForm, quantity: Number(e.target.value) })}
+                      placeholder="จำนวน"
                       className="rounded-md border border-[#EAEAEA] px-3 py-2 text-xs"
                     />
                     <select
@@ -1111,20 +1537,81 @@ export function AdminShell({
                     </select>
                   </div>
 
+                  {movementForm.movement_type === 'in' ? (
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[11px] text-[#6B6B68]">วันหมดอายุล็อตนี้</label>
+                        <input
+                          type="date"
+                          value={movementForm.expires_at}
+                          onChange={(e) => setMovementForm({ ...movementForm, expires_at: e.target.value })}
+                          className="mt-0.5 w-full rounded-md border border-[#EAEAEA] px-2.5 py-1.5 text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] text-[#6B6B68]">ต้นทาง</label>
+                        <select
+                          value={movementForm.origin_scope}
+                          onChange={(e) =>
+                            setMovementForm({
+                              ...movementForm,
+                              origin_scope: e.target.value as 'chiang_rai' | 'domestic_th' | 'international',
+                            })
+                          }
+                          className="mt-0.5 w-full rounded-md border border-[#EAEAEA] bg-white px-2.5 py-1.5 text-xs"
+                        >
+                          <option value="chiang_rai">ในเชียงราย</option>
+                          <option value="domestic_th">ในประเทศไทย</option>
+                          <option value="international">ต่างประเทศ</option>
+                        </select>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-2">
+                      <select
+                        value={movementForm.safe_zone_id}
+                        onChange={(e) => setMovementForm({ ...movementForm, safe_zone_id: e.target.value })}
+                        className="rounded-md border border-[#EAEAEA] bg-white px-2.5 py-2 text-xs"
+                      >
+                        <option value="">ระบุศูนย์ปลอดภัยปลายทาง (ถ้ามี)</option>
+                        {safeZones.map((sz) => (
+                          <option key={sz.id} value={sz.id}>
+                            {sz.name}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        value={movementForm.help_request_id}
+                        onChange={(e) => setMovementForm({ ...movementForm, help_request_id: e.target.value })}
+                        className="rounded-md border border-[#EAEAEA] bg-white px-2.5 py-2 text-xs"
+                      >
+                        <option value="">ผูกเคส SOS (ถ้ามี)</option>
+                        {helpRequests
+                          .filter((h) => h.status !== 'canceled')
+                          .slice(0, 30)
+                          .map((h) => (
+                            <option key={h.id} value={h.id}>
+                              {h.tracking_code} • อ.{h.district}
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                  )}
+
                   <input
                     value={movementForm.recipient_name}
                     onChange={(e) => setMovementForm({ ...movementForm, recipient_name: e.target.value })}
-                    placeholder="ผู้รับ / ทีมผู้เบิก"
+                    placeholder={movementForm.movement_type === 'in' ? 'ผู้ส่งมอบ / แหล่งที่มา' : 'ผู้รับ / ทีมผู้เบิก'}
                     className="w-full rounded-md border border-[#EAEAEA] px-3 py-2 text-xs"
                   />
                   <input
                     value={movementForm.reason}
                     onChange={(e) => setMovementForm({ ...movementForm, reason: e.target.value })}
-                    placeholder="หมายเหตุ"
+                    placeholder="หมายเหตุ / เอกสารอ้างอิง"
                     className="w-full rounded-md border border-[#EAEAEA] px-3 py-2 text-xs"
                   />
-                  <button type="submit" className="pf-btn-primary w-full py-2 text-xs font-semibold">
-                    บันทึกรายการ
+                  <button type="submit" className="pf-btn-primary min-h-[40px] w-full py-2 text-xs font-semibold">
+                    {movementForm.movement_type === 'in' ? 'บันทึกรับเข้าคลังและสร้าง Lot' : 'ยืนยันตัดจ่ายแบบ FEFO'}
                   </button>
                 </form>
 
@@ -1172,20 +1659,59 @@ export function AdminShell({
                       className="rounded-md border border-[#EAEAEA] px-3 py-2 text-xs"
                     />
                   </div>
-                  <input
-                    value={newItem.storage_location}
-                    onChange={(e) => setNewItem({ ...newItem, storage_location: e.target.value })}
-                    placeholder="คลังเก็บ"
-                    className="w-full rounded-md border border-[#EAEAEA] px-3 py-2 text-xs"
-                  />
-                  <button type="submit" className="pf-btn-primary w-full py-2 text-xs font-semibold">
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="date"
+                      value={newItem.expires_at}
+                      onChange={(e) => setNewItem({ ...newItem, expires_at: e.target.value })}
+                      className="rounded-md border border-[#EAEAEA] px-3 py-2 text-xs"
+                      title="วันหมดอายุของยอดตั้งต้น (ถ้ามี)"
+                    />
+                    <input
+                      value={newItem.storage_location}
+                      onChange={(e) => setNewItem({ ...newItem, storage_location: e.target.value })}
+                      placeholder="คลังเก็บ"
+                      className="rounded-md border border-[#EAEAEA] px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <button type="submit" className="pf-btn-primary min-h-[40px] w-full py-2 text-xs font-semibold">
                     เพิ่มเข้าคลัง
                   </button>
                 </form>
               </div>
 
+              {/* Search & Expiry Filter Bar */}
+              <div className="pf-card space-y-2.5 p-3.5">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-[#6B6B68]" />
+                  <input
+                    value={invSearch}
+                    onChange={(e) => setInvSearch(e.target.value)}
+                    placeholder="ค้นหาชื่อสิ่งของ, รหัส LOT-..., รหัส DON-..., ประเทศต้นทาง..."
+                    className="min-h-[40px] w-full rounded-md border border-[#EAEAEA] bg-white py-2 pl-9 pr-3 text-xs focus:border-[#1A1A1A] focus:outline-none"
+                  />
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { id: 'all', label: `ทั้งหมด (${inventoryItems.length})` },
+                    { id: 'low', label: 'สต็อกใกล้หมด' },
+                    { id: 'expiring', label: 'ใกล้หมดอายุ (≤30 วัน)' },
+                    { id: 'expired', label: 'หมดอายุแล้ว (ต้องคัดแยก)' },
+                  ].map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setInvFilter(f.id as typeof invFilter)}
+                      className={`pf-chip ${invFilter === f.id ? 'pf-chip-active' : ''}`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {inventoryItems.map((it) => {
+                {filteredInventoryItems.map((it) => {
                   const low = it.quantity <= it.min_threshold;
                   return (
                     <div key={it.id} className="pf-card p-4">
@@ -1198,26 +1724,108 @@ export function AdminShell({
                         <span className={`font-mono text-xl font-bold ${low ? 'text-[#9F2F2D]' : 'text-[#1A1A1A]'}`}>
                           {it.quantity} {it.unit}
                         </span>
-                        {low && (
-                          <span className="rounded-full bg-[#FDEBEC] px-2 py-0.5 text-[10px] font-semibold text-[#9F2F2D]">
-                            ใกล้หมด
-                          </span>
-                        )}
+                        <div className="flex gap-1">
+                          {low && (
+                            <span className="rounded-full bg-[#FDEBEC] px-2 py-0.5 text-[10px] font-semibold text-[#9F2F2D]">
+                              ใกล้หมด
+                            </span>
+                          )}
+                          {it.earliest_expiry && (
+                            <span
+                              className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                                it.expiry_state === 'expired' || it.expiry_state === 'expiring_7d'
+                                  ? 'bg-[#FDEBEC] text-[#9F2F2D]'
+                                  : 'bg-[#F3F2EE] text-[#2F3437]'
+                              }`}
+                            >
+                              Exp {it.earliest_expiry}
+                            </span>
+                          )}
+                        </div>
                       </div>
                     </div>
                   );
                 })}
               </div>
 
+              {/* Warehouse Lots (FEFO Queue) */}
+              {filteredLots.length > 0 && (
+                <div className="pf-card p-4">
+                  <h2 className="flex items-center gap-2 text-sm font-bold">
+                    <CalendarClock className="h-4 w-4" />
+                    ล็อตสินค้าในคลัง (เรียงลำดับจ่าย FEFO — หมดอายุก่อนจ่ายก่อน)
+                  </h2>
+                  <div className="mt-3 divide-y divide-[#EAEAEA] text-xs">
+                    {filteredLots.slice(0, 25).map((lot) => {
+                      const isExpired = lot.expiry_state === 'expired';
+                      const isSoon = lot.expiry_state === 'expiring_7d';
+                      return (
+                        <div key={lot.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="rounded bg-[#1A1A1A] px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                                {lot.lot_code}
+                              </span>
+                              <strong className="text-[#1A1A1A]">{lot.item_name}</strong>
+                              <span className="font-mono text-[#2F3437]">
+                                เหลือ {lot.remaining_qty}/{lot.initial_qty} {lot.unit}
+                              </span>
+                              {lot.expires_at ? (
+                                <span
+                                  className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                                    isExpired
+                                      ? 'bg-[#FDEBEC] text-[#9F2F2D]'
+                                      : isSoon
+                                      ? 'bg-[#FBF3DB] text-[#956400]'
+                                      : 'bg-[#EDF3EC] text-[#346538]'
+                                  }`}
+                                >
+                                  {isExpired
+                                    ? `หมดอายุแล้ว (${lot.expires_at})`
+                                    : `Exp ${lot.expires_at} (${lot.days_until_expiry} วัน)`}
+                                </span>
+                              ) : (
+                                <span className="rounded-full bg-[#F3F2EE] px-2 py-0.5 text-[10px] text-[#6B6B68]">
+                                  ไม่จำกัดอายุ
+                                </span>
+                              )}
+                            </div>
+                            <div className="mt-0.5 text-[11px] text-[#6B6B68]">
+                              {lot.warehouse_location} • ต้นทาง: {lot.origin_country}
+                              {lot.donation_tracking_code ? ` • จาก ${lot.donation_tracking_code}` : ''}
+                            </div>
+                          </div>
+
+                          {lot.status === 'in_warehouse' && lot.remaining_qty > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleDisposeLot(lot)}
+                              className="rounded-md border border-[#F6C8CB] bg-[#FDEBEC] px-2.5 py-1 text-[11px] font-medium text-[#9F2F2D] hover:bg-[#FAD6D9]"
+                            >
+                              คัดแยก/หมดอายุ
+                            </button>
+                          )}
+                          {lot.status !== 'in_warehouse' && (
+                            <span className="rounded-full bg-[#F3F2EE] px-2 py-0.5 text-[10px] text-[#6B6B68]">
+                              {lot.status}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {inventoryMovements.length > 0 && (
                 <div className="pf-card p-4">
-                  <h2 className="text-sm font-bold">ประวัติรับเข้า-ตัดจ่ายล่าสุด</h2>
+                  <h2 className="text-sm font-bold">ประวัติรับเข้า-ตัดจ่ายล่าสุด (ตามรอย Lot & ใบจ่าย)</h2>
                   <div className="mt-3 divide-y divide-[#EAEAEA] text-xs">
-                    {inventoryMovements.slice(0, 12).map((m) => (
+                    {inventoryMovements.slice(0, 15).map((m) => (
                       <div key={m.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
-                        <div>
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <span
-                            className={`mr-2 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                            className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
                               m.movement_type === 'in'
                                 ? 'bg-[#EDF3EC] text-[#346538]'
                                 : 'bg-[#FDEBEC] text-[#9F2F2D]'
@@ -1226,11 +1834,24 @@ export function AdminShell({
                             {m.movement_type === 'in' ? '+รับ' : '-จ่าย'} {m.quantity}
                           </span>
                           <strong className="text-[#1A1A1A]">{m.item_name}</strong>
-                          {m.recipient_name && (
-                            <span className="text-[#6B6B68]"> • {m.recipient_name}</span>
+                          {m.lot_code && (
+                            <span className="rounded bg-[#F3F2EE] px-1.5 py-0.5 font-mono text-[10px] text-[#2F3437]">
+                              {m.lot_code}
+                            </span>
                           )}
+                          {m.handover_code && (
+                            <span className="rounded bg-[#E1F3FE] px-1.5 py-0.5 font-mono text-[10px] text-[#1F6C9F]">
+                              {m.handover_code}
+                            </span>
+                          )}
+                          <span className="text-[#6B6B68]">
+                            • {m.safe_zone_name || m.recipient_name || '-'}
+                            {m.recipient_district ? ` (อ.${m.recipient_district})` : ''}
+                            {m.help_tracking_code ? ` • เคส ${m.help_tracking_code}` : ''}
+                          </span>
                         </div>
                         <span className="text-[11px] text-[#6B6B68]">
+                          {m.actor_name ? `${m.actor_name} • ` : ''}
                           {new Date(m.created_at).toLocaleString('th-TH')}
                         </span>
                       </div>
@@ -1245,7 +1866,49 @@ export function AdminShell({
           {section === 'volunteers' && (
             <section className="space-y-3">
               <h1 className="text-lg font-bold">จัดการอาสาสมัคร ({volunteers.length})</h1>
-              {volunteers.map((v) => {
+
+              <div className="pf-card space-y-2.5 p-3.5">
+                <div className="grid gap-2 sm:grid-cols-3">
+                  <div className="relative sm:col-span-2">
+                    <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-[#6B6B68]" />
+                    <input
+                      value={volSearch}
+                      onChange={(e) => setVolSearch(e.target.value)}
+                      placeholder="ค้นหาชื่อ, เบอร์โทร, ทักษะ..."
+                      className="min-h-[40px] w-full rounded-md border border-[#EAEAEA] bg-white py-2 pl-9 pr-3 text-xs"
+                    />
+                  </div>
+                  <select
+                    value={volDistrict}
+                    onChange={(e) => setVolDistrict(e.target.value)}
+                    className="min-h-[40px] rounded-md border border-[#EAEAEA] bg-white px-3 py-2 text-xs"
+                  >
+                    <option value="">ทุกอำเภอ</option>
+                    {CHIANG_RAI_DISTRICTS.map((d) => (
+                      <option key={d} value={d}>อ.{d}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { id: 'all', label: `ทั้งหมด (${volunteers.length})` },
+                    { id: 'pending', label: 'รอยืนยัน' },
+                    { id: 'boats', label: 'มีเรือท้องแบน/เรือยาง' },
+                    { id: 'vehicles', label: 'มีรถยกสูง 4x4' },
+                  ].map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setVolFilter(f.id as typeof volFilter)}
+                      className={`pf-chip ${volFilter === f.id ? 'pf-chip-active' : ''}`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {filteredVolunteers.map((v) => {
                 const meta = VOLUNTEER_STATUS_META[v.status];
                 return (
                   <div key={v.id} className="pf-card flex flex-wrap items-center justify-between gap-3 p-4">
@@ -1331,7 +1994,180 @@ export function AdminShell({
             </section>
           )}
 
-          {/* 7. USERS, SETTINGS & ONE-CLICK DEMO PURGE */}
+          {/* 7. IMMUTABLE AUDIT LOG & TRACEABILITY */}
+          {section === 'audit' && (
+            <section className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h1 className="text-lg font-bold">ประวัติ Audit Log & ตรวจสอบย้อนหลัง (ลบไม่ได้)</h1>
+                  <p className="text-xs text-[#6B6B68]">
+                    บันทึกทุกการกระทำสำคัญแบบ Append-Only (ใครทำอะไร เวลาใด IP Hash และข้อมูลก่อน-หลังแก้ไข)
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={loadAuditLogs}
+                  className="pf-btn-secondary inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" /> รีเฟรช Log
+                </button>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                <div className="pf-card p-3.5">
+                  <div className="text-[11px] text-[#6B6B68]">บันทึกทั้งหมด</div>
+                  <div className="mt-0.5 font-mono text-xl font-bold text-[#1A1A1A]">{auditStats.total}</div>
+                </div>
+                <div className="pf-card p-3.5">
+                  <div className="text-[11px] text-[#6B6B68]">ใน 24 ชม. ล่าสุด</div>
+                  <div className="mt-0.5 font-mono text-xl font-bold text-[#1F6C9F]">{auditStats.last_24h}</div>
+                </div>
+                <div className="pf-card p-3.5">
+                  <div className="text-[11px] text-[#6B6B68]">เหตุการณ์ความปลอดภัย</div>
+                  <div className="mt-0.5 font-mono text-xl font-bold text-[#9F2F2D]">{auditStats.security_events}</div>
+                </div>
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  loadAuditLogs();
+                }}
+                className="pf-card space-y-2.5 p-3.5"
+              >
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <div className="relative flex-1">
+                    <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-[#6B6B68]" />
+                    <input
+                      value={auditSearch}
+                      onChange={(e) => setAuditSearch(e.target.value)}
+                      placeholder="ค้นหารหัส CR/DON/LOT/DSP, ชื่อเจ้าหน้าที่, หรือข้อความสรุป..."
+                      className="min-h-[40px] w-full rounded-md border border-[#EAEAEA] bg-white py-2 pl-9 pr-3 text-xs"
+                    />
+                  </div>
+                  <select
+                    value={auditFilterEntity}
+                    onChange={(e) => setAuditFilterEntity(e.target.value)}
+                    className="min-h-[40px] rounded-md border border-[#EAEAEA] bg-white px-3 py-2 text-xs"
+                  >
+                    <option value="">ทุกประเภทข้อมูล</option>
+                    <option value="help_request">เคส SOS</option>
+                    <option value="donation">การบริจาค</option>
+                    <option value="inventory_lot">ล็อตคลังสินค้า</option>
+                    <option value="inventory_movement">การรับเข้า-จ่ายออก</option>
+                    <option value="user">ผู้ใช้/เข้าสู่ระบบ</option>
+                    <option value="volunteer">อาสาสมัคร</option>
+                  </select>
+                  <button type="submit" className="pf-btn-primary min-h-[40px] px-4 py-2 text-xs font-semibold">
+                    ค้นหา
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { id: '', label: 'ทุกเหตุการณ์' },
+                    { id: 'inventory.', label: 'คลัง & FEFO' },
+                    { id: 'donation.', label: 'บริจาค' },
+                    { id: 'help.', label: 'SOS' },
+                    { id: 'auth.', label: 'เข้าสู่ระบบ' },
+                    { id: 'security.', label: 'บล็อกบอท/ความปลอดภัย' },
+                  ].map((f) => (
+                    <button
+                      key={f.id || 'all'}
+                      type="button"
+                      onClick={() => setAuditFilterAction(f.id)}
+                      className={`pf-chip ${auditFilterAction === f.id ? 'pf-chip-active' : ''}`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </form>
+
+              <div className="pf-card divide-y divide-[#EAEAEA]">
+                {auditLogs.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-[#6B6B68]">
+                    ยังไม่มีบันทึก Audit Log ที่ตรงกับเงื่อนไข
+                  </div>
+                ) : (
+                  auditLogs.map((log) => {
+                    const isOpen = expandedAuditId === log.id;
+                    const isSec = log.action.startsWith('security.') || log.action.includes('failed');
+                    return (
+                      <div key={log.id} className="p-3.5 text-xs">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                                  isSec
+                                    ? 'bg-[#FDEBEC] text-[#9F2F2D]'
+                                    : 'bg-[#F3F2EE] text-[#1A1A1A]'
+                                }`}
+                              >
+                                {log.action}
+                              </span>
+                              {log.tracking_ref && (
+                                <span className="rounded bg-[#1A1A1A] px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                                  {log.tracking_ref}
+                                </span>
+                              )}
+                              <span className="font-semibold text-[#1A1A1A]">{log.actor_name}</span>
+                              <span className="rounded bg-[#FBFBFA] px-1.5 py-0.5 font-mono text-[10px] text-[#6B6B68]">
+                                {log.actor_role}
+                              </span>
+                            </div>
+                            <div className="text-[#2F3437]">{log.summary}</div>
+                          </div>
+
+                          <div className="flex shrink-0 flex-col items-end gap-1 text-[10px] text-[#6B6B68]">
+                            <span className="font-mono">
+                              {new Date(log.created_at).toLocaleString('th-TH')}
+                            </span>
+                            <div className="flex items-center gap-2">
+                              {log.ip_short && <span className="font-mono">IP#{log.ip_short}</span>}
+                              {(log.before_data || log.after_data) && (
+                                <button
+                                  type="button"
+                                  onClick={() => setExpandedAuditId(isOpen ? null : log.id)}
+                                  className="font-medium text-[#1F6C9F] underline"
+                                >
+                                  {isOpen ? 'ซ่อนข้อมูล' : 'ดู Diff'}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        {isOpen && (log.before_data || log.after_data) && (
+                          <div className="pf-animate-page mt-2.5 grid gap-2 rounded-md border border-[#EAEAEA] bg-[#FBFBFA] p-2.5 font-mono text-[11px] sm:grid-cols-2">
+                            {log.before_data && (
+                              <div>
+                                <div className="font-sans text-[10px] font-semibold text-[#6B6B68]">ก่อนแก้ไข:</div>
+                                <pre className="mt-1 overflow-x-auto whitespace-pre-wrap text-[#2F3437]">
+                                  {JSON.stringify(log.before_data, null, 2)}
+                                </pre>
+                              </div>
+                            )}
+                            {log.after_data && (
+                              <div>
+                                <div className="font-sans text-[10px] font-semibold text-[#6B6B68]">หลังแก้ไข:</div>
+                                <pre className="mt-1 overflow-x-auto whitespace-pre-wrap text-[#1A1A1A]">
+                                  {JSON.stringify(log.after_data, null, 2)}
+                                </pre>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </section>
+          )}
+
+          {/* 8. USERS, SETTINGS & ONE-CLICK DEMO PURGE */}
           {section === 'settings' && (
             <section className="space-y-5">
               <h1 className="text-lg font-bold">ตั้งค่าระบบ ผู้ใช้งาน และข้อมูลทดลอง</h1>

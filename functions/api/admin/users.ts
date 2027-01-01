@@ -1,5 +1,6 @@
 import { getSql, json, errorJson, type Env } from '../../_lib/db';
 import { getSessionUser } from '../../_lib/auth';
+import { writeAuditLog } from '../../_lib/audit';
 
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const user = await getSessionUser(request, env);
@@ -39,6 +40,9 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env }) => {
     const isBanned = typeof body.is_banned === 'boolean' ? body.is_banned : null;
 
     const sql = getSql(env);
+    const existing = await sql`SELECT email, role, is_banned FROM users WHERE id = ${id} LIMIT 1`;
+    if (existing.length === 0) return errorJson('ไม่พบผู้ใช้นี้', 404);
+
     const [updated] = await sql`
       UPDATE users
       SET
@@ -47,7 +51,17 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env }) => {
       WHERE id = ${id}
       RETURNING id, name, email, phone, role, is_banned, created_at
     `;
-    if (!updated) return errorJson('ไม่พบผู้ใช้นี้', 404);
+
+    await writeAuditLog(sql, env, request, {
+      actor,
+      action: 'admin.user_update',
+      entityType: 'user',
+      entityId: id,
+      summary: `แก้ไขสิทธิ์/สถานะผู้ใช้ ${existing[0].email} (role: ${updated.role}, banned: ${updated.is_banned})`,
+      beforeData: { role: existing[0].role, is_banned: existing[0].is_banned },
+      afterData: { role: updated.role, is_banned: updated.is_banned },
+    });
+
     return json({ user: updated });
   } catch (err) {
     return errorJson(err instanceof Error ? err.message : 'Failed to update user', 500);
