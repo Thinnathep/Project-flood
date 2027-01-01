@@ -224,8 +224,14 @@ export function Navbar({
 
       {/* Mobile Slide-Up More Drawer */}
       {moreOpen && (
-        <div className="fixed inset-0 z-50 flex items-end bg-black/40 lg:hidden">
-          <div className="w-full rounded-t-2xl border-t border-[#EAEAEA] bg-white p-5 pb-safe">
+        <div
+          className="pf-animate-backdrop fixed inset-0 z-50 flex items-end bg-black/40 lg:hidden"
+          onClick={() => setMoreOpen(false)}
+        >
+          <div
+            className="pf-animate-sheet max-h-[85vh] w-full overflow-y-auto rounded-t-2xl border-t border-[#EAEAEA] bg-white p-5 pb-safe"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="flex items-center justify-between border-b border-[#EAEAEA] pb-3">
               <span className="text-sm font-bold text-[#1A1A1A]">เมนูเพิ่มเติม</span>
               <button
