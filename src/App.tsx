@@ -249,7 +249,7 @@ export function App() {
 
   // Public Citizen Frontend
   return (
-    <div className="min-h-screen bg-[#F7F6F3] pb-24 text-[#1A1A1A] lg:pb-0">
+    <div className="min-h-screen bg-[#F7F6F3] pb-24 text-[#1A1A1A] lg:pb-16">
       <Navbar
         activeTab={activeTab}
         onSelectTab={navigateToTab}

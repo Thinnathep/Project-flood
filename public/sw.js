@@ -1,4 +1,4 @@
-const CACHE_NAME = 'project-flood-shell-v2-3';
+const CACHE_NAME = 'project-flood-shell-v2-4';
 const SHELL_URLS = ['/', '/manifest.webmanifest', '/icon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -33,28 +33,30 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          const clone = res.clone();
-          caches.open(CACHE_NAME).then((c) => c.put('/', clone)).catch(() => {});
+          if (res.ok && res.type === 'basic') {
+            const clone = res.clone();
+            caches.open(CACHE_NAME).then((c) => c.put('/', clone)).catch(() => {});
+          }
           return res;
         })
-        .catch(() => caches.match('/') || new Response('Offline', { status: 503 }))
+        .catch(() =>
+          caches.match('/').then((cached) => cached || new Response('Offline', { status: 503 }))
+        )
     );
     return;
   }
 
-  // Static assets: stale-while-revalidate for fast low-spec mobile loading
+  // Static assets: network-first for JS/CSS chunks so deploys never serve stale bundles,
+  // with cache fallback for offline resilience
   event.respondWith(
-    caches.match(req).then((cached) => {
-      const networkFetch = fetch(req)
-        .then((res) => {
-          if (res.ok) {
-            const clone = res.clone();
-            caches.open(CACHE_NAME).then((c) => c.put(req, clone)).catch(() => {});
-          }
-          return res;
-        })
-        .catch(() => cached);
-      return cached || networkFetch;
-    })
+    fetch(req)
+      .then((res) => {
+        if (res.ok && res.type === 'basic') {
+          const clone = res.clone();
+          caches.open(CACHE_NAME).then((c) => c.put(req, clone)).catch(() => {});
+        }
+        return res;
+      })
+      .catch(() => caches.match(req))
   );
 });

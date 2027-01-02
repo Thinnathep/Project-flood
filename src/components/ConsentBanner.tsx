@@ -64,17 +64,17 @@ export function ConsentBanner({
         <div
           role="dialog"
           aria-label="ความยินยอมข้อมูลฉุกเฉินและคุกกี้"
-          className="pf-animate-sheet fixed inset-x-3 bottom-[150px] z-40 mx-auto max-w-3xl rounded-xl border border-[#EAEAEA] bg-white p-4 shadow-[0_2px_12px_rgba(0,0,0,0.06)] lg:bottom-4"
+          className="pf-animate-sheet fixed inset-x-3 bottom-[132px] z-40 mx-auto max-w-2xl rounded-xl border border-[#EAEAEA] bg-white p-3.5 shadow-[0_2px_12px_rgba(0,0,0,0.08)] lg:bottom-4 lg:left-5 lg:right-auto lg:mx-0"
         >
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-start gap-2.5">
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-2.5 pr-6 sm:pr-0">
               <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#1F6C9F]" />
               <div className="text-xs leading-relaxed text-[#2F3437]">
                 <strong className="font-semibold text-[#1A1A1A]">
                   ความยินยอมคุกกี้และข้อมูลพิกัดฉุกเฉิน (PDPA)
                 </strong>
                 <p className="mt-0.5 text-[#6B6B68]">
-                  ขออนุญาตบันทึกคุกกี้และข้อมูลเครื่องที่ถูกกฎหมาย (พิกัด GPS, ระดับแบตเตอรี่, ชนิดสัญญาณเน็ต)
+                  ขออนุญาตบันทึกคุกกี้และข้อมูลเครื่องที่ถูกกฎหมาย (พิกัด GPS, แบตเตอรี่, เครือข่าย)
                   เพื่อส่งให้ทีมกู้ภัยอัตโนมัติเมื่อคุณกด SOS ฉุกเฉิน
                 </p>
               </div>
@@ -96,6 +96,15 @@ export function ConsentBanner({
                 ยินยอมเพื่อความปลอดภัย
               </button>
             </div>
+
+            <button
+              type="button"
+              onClick={handleMinimal}
+              aria-label="ปิดแถบความยินยอม"
+              className="absolute right-2.5 top-2.5 rounded-md p-1 text-[#6B6B68] hover:bg-[#F7F6F3] sm:hidden"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
           </div>
         </div>
       )}

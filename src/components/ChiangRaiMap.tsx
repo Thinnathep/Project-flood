@@ -146,7 +146,7 @@ export function ChiangRaiMap({
   ).length;
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+    <div className="relative isolate z-0 overflow-hidden rounded-xl border border-[#EAEAEA] bg-white">
       {showLayerControls && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50 px-3.5 py-2 text-xs">
           <span className="font-semibold text-slate-700">ชั้นข้อมูลแผนที่ (Layers):</span>
